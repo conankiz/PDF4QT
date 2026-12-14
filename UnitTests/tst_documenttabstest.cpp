@@ -256,7 +256,8 @@ void DocumentTabsTest::detachIntoNewWindow()
     controller->openDocument(second);
     waitForTabs(controller, 2);
 
-    const QSet<QWidget*> windowsBefore = QSet<QWidget*>(QApplication::topLevelWidgets().cbegin(), QApplication::topLevelWidgets().cend());
+    const QWidgetList topLevelWidgets = QApplication::topLevelWidgets();
+    const QSet<QWidget*> windowsBefore(topLevelWidgets.cbegin(), topLevelWidgets.cend());
 
     // The active tab (second document) is dragged out of the tab bar
     QCOMPARE(tabBar->currentIndex(), 1);
