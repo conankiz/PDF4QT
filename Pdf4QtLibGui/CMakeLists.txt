@@ -99,6 +99,8 @@ add_library(Pdf4QtLibGui SHARED
     pdfbookmarkui.cpp
     pdfactioncombobox.h
     pdfactioncombobox.cpp
+    pdfmarkupslistwidget.h
+    pdfmarkupslistwidget.cpp
     pdffullscreenwidget.h
     pdffullscreenwidget.cpp
 )

@@ -26,6 +26,7 @@
 #include "pdfaboutdialog.h"
 #include "pdfsidebarwidget.h"
 #include "pdfadvancedfindwidget.h"
+#include "pdfmarkupslistwidget.h"
 #include "pdfviewersettingsdialog.h"
 #include "pdfdocumentpropertiesdialog.h"
 #include "pdfrendertoimagesdialog.h"
@@ -91,6 +92,8 @@ PDFEditorMainWindow::PDFEditorMainWindow(QWidget* parent) :
     m_sidebarDockWidget(nullptr),
     m_advancedFindWidget(nullptr),
     m_advancedFindDockWidget(nullptr),
+    m_markupsListWidget(nullptr),
+    m_markupsListDockWidget(nullptr),
     m_pageNumberSpinBox(nullptr),
     m_pageNumberLabel(nullptr),
     m_pageZoomSpinBox(nullptr),
@@ -354,8 +357,22 @@ PDFEditorMainWindow::PDFEditorMainWindow(QWidget* parent) :
     ui->menuEdit->insertAction(nullptr, toggleAdvancedFindAction);
     m_actionManager->addAdditionalAction(m_advancedFindDockWidget->toggleViewAction());
 
+    // Markups list - table of all markups of the document with the export to CSV
+    m_markupsListWidget = new PDFMarkupsListWidget(m_programController->getPdfWidget()->getDrawWidgetProxy(), this);
+    m_markupsListDockWidget = new QDockWidget(tr("Markups List"), this);
+    m_markupsListDockWidget->setObjectName("MarkupsListDockWidget");
+    m_markupsListDockWidget->setWidget(m_markupsListWidget);
+    addDockWidget(Qt::BottomDockWidgetArea, m_markupsListDockWidget);
+    m_markupsListDockWidget->hide();
+    QAction* toggleMarkupsListAction = m_markupsListDockWidget->toggleViewAction();
+    toggleMarkupsListAction->setObjectName("actionMarkupsList");
+    toggleMarkupsListAction->setText(tr("&Markups List"));
+    toggleMarkupsListAction->setShortcut(QKeySequence("Alt+L"));
+    m_actionManager->addAdditionalAction(toggleMarkupsListAction);
+
     ui->menuView->addSeparator();
     ui->menuView->addAction(m_sidebarDockWidget->toggleViewAction());
+    ui->menuView->addAction(m_markupsListDockWidget->toggleViewAction());
     m_sidebarDockWidget->toggleViewAction()->setObjectName("actionSidebar");
     m_actionManager->addAdditionalAction(m_sidebarDockWidget->toggleViewAction());
 
@@ -544,6 +561,11 @@ void PDFEditorMainWindow::setDocument(const pdf::PDFModifiedDocument& document)
     if (m_advancedFindWidget)
     {
         m_advancedFindWidget->setDocument(document);
+    }
+
+    if (m_markupsListWidget)
+    {
+        m_markupsListWidget->setDocument(document);
     }
 
     if (m_sidebarWidget)
