@@ -630,6 +630,11 @@ public:
 
     PageLayout getPageLayout() const { return m_pageLayout; }
     PageMode getPageMode() const { return m_pageMode; }
+
+    /// Returns label of the page with the given index (PDF 2.0, 12.4.2),
+    /// or empty string, when the document doesn't define page labels.
+    /// \param pageIndex Page index (starting from zero)
+    QString getPageLabel(PDFInteger pageIndex) const;
     const QByteArray& getBaseURI() const { return m_baseURI; }
     const std::map<QByteArray, PDFFileSpecification>& getEmbeddedFiles() const { return m_namedEmbeddedFiles; }
     const PDFObject& getFormObject() const { return m_formObject; }

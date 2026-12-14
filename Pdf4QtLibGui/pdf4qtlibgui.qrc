@@ -110,6 +110,7 @@
         <file>resources/sidebar-signature.svg</file>
         <file>resources/sidebar-speech.svg</file>
         <file>resources/sidebar-thumbnails.svg</file>
+        <file>resources/sidebar-file-access.svg</file>
         <file>resources/sidebar-visibility.svg</file>
         <file>resources/sidebar-annotations.svg</file>
         <file>resources/outline.svg</file>

@@ -26,6 +26,9 @@
 #include "pdfglobal.h"
 #include "pdfviewerglobal.h"
 #include "pdfbookmarkmanager.h"
+#include "pdfutils.h"
+
+#include <QSharedPointer>
 
 #include <QWidget>
 #include <QAbstractItemDelegate>
@@ -35,6 +38,8 @@ class QPushButton;
 class QToolButton;
 class QWidget;
 class QStandardItemModel;
+class QListWidget;
+class QListWidgetItem;
 class QSortFilterProxyModel;
 
 namespace Ui
@@ -63,6 +68,7 @@ namespace pdfviewer
 class PDFTextToSpeech;
 class PDFViewerSettings;
 class PDFBookmarkItemModel;
+class PDFRecentFileManager;
 
 class PDF4QTLIBGUILIBSHARED_EXPORT PDFSidebarWidget : public QWidget
 {
@@ -82,8 +88,9 @@ public:
     {
         Invalid,
         _BEGIN,
-        Outline = _BEGIN,
+        FileAccess = _BEGIN,
         Thumbnails,
+        Outline,
         OptionalContent,
         Attachments,
         Speech,
@@ -92,6 +99,7 @@ public:
         Notes,
         _END
     };
+    Q_ENUM(Page)
 
     void setDocument(const pdf::PDFModifiedDocument& document, const std::vector<pdf::PDFSignatureVerificationResult>& signatures);
 
@@ -122,6 +130,27 @@ public:
     /// outline items can be created without leaving the page being read.
     QAction* getOutlineNewItemAction() const { return m_outlineActionInsert; }
 
+    /// Sets the manager of the recent files, which are listed on the
+    /// File Access page. Clicking a file emits \p fileOpenRequested.
+    void setRecentFileManager(PDFRecentFileManager* recentFileManager);
+
+    /// Returns the actions operating on the selected pages of the thumbnails
+    /// (insert, delete, extract, replace, rotate pages, page labels...). They
+    /// have window shortcuts, so the main window should add them to itself.
+    std::vector<QAction*> getThumbnailActions() const { return m_thumbnailActions; }
+
+    /// Sets the actions of the application, which are offered in the context
+    /// menu of the thumbnails, together with the page actions. Null action
+    /// creates a separator.
+    void setThumbnailAdditionalActions(std::vector<QAction*> actions);
+
+    /// Returns pages selected in the thumbnails, or the current page, when
+    /// no thumbnail is selected. Pages are sorted.
+    std::vector<pdf::PDFInteger> getSelectedPages() const;
+
+    /// Selects pages in the thumbnails
+    void setSelectedPages(const std::vector<pdf::PDFInteger>& pages);
+
 signals:
     void actionTriggered(const pdf::PDFAction* action);
     void documentModified(pdf::PDFModifiedDocument document);
@@ -130,6 +159,9 @@ signals:
     /// to work with it - for example a new outline item has been created and its
     /// title is being edited in place.
     void sidebarVisibilityRequested();
+
+    /// Emitted, when the user wants to open a file from the File Access page
+    void fileOpenRequested(QString fileName);
 
 private:
     void updateGUI(Page preferredPage);
@@ -156,6 +188,35 @@ private:
     void onNotesItemClicked(const QModelIndex& index);
     void onNotesSelectionChanged();
     void onAnnotationSelectionChanged();
+
+    // File Access page
+    void createFileAccessPage();
+    void updateRecentFiles();
+    void onRecentFileActivated(QListWidgetItem* item);
+
+    // Page operations of the thumbnails
+    void createThumbnailActions();
+    void updateThumbnailActions();
+    void onThumbnailsContextMenuRequested(const QPoint& pos);
+    void onThumbnailActionCutPages();
+    void onThumbnailActionCopyPages();
+    void onThumbnailActionPastePages();
+    void onThumbnailActionInsertBlankPages();
+    void onThumbnailActionInsertPages();
+    void onThumbnailActionExtractPages();
+    void onThumbnailActionReplacePages();
+    void onThumbnailActionDeletePages();
+    void rotateSelectedPages(int angle);
+    void onThumbnailActionRenamePageLabel();
+    void onThumbnailActionResetPageLabels();
+
+    /// Opens a PDF document chosen by the user and asks for its pages.
+    /// Returns false, when the user cancelled the operation.
+    bool chooseSourcePages(const QString& title, QSharedPointer<pdf::PDFDocument>& sourceDocument, std::vector<pdf::PDFInteger>& sourcePages);
+
+    /// Shows the error of the operation, or sends the modified document
+    /// and selects \p selectedPages in the thumbnails
+    void finishPageOperation(const pdf::PDFOperationResult& result, pdf::PDFDocument&& document, std::vector<pdf::PDFInteger> selectedPages);
 
     // Outline item actions (created once, shared between the context menu and,
     // once registered with the action manager, keyboard shortcuts)
@@ -243,6 +304,40 @@ private:
     std::vector<pdf::PDFCertificateInfo> m_certificateInfos;
     std::vector<std::pair<pdf::PDFObjectReference, pdf::PDFInteger>> m_markupAnnotations;
     Page m_currentPage = Invalid;
+
+    /// Page chosen by the user. It is kept for the next documents (it is also
+    /// stored in the settings), so the sidebar doesn't jump to the page
+    /// preferred by the document (for example, Visibility of a CAD drawing).
+    Page m_userSelectedPage = Thumbnails;
+    bool m_editable = false;
+
+    // File Access page
+    PDFRecentFileManager* m_recentFileManager = nullptr;
+    QToolButton* m_fileAccessButton = nullptr;
+    QWidget* m_fileAccessPage = nullptr;
+    QListWidget* m_recentFilesListWidget = nullptr;
+
+    // Page operations of the thumbnails
+    QAction* m_thumbnailActionCut = nullptr;
+    QAction* m_thumbnailActionCopy = nullptr;
+    QAction* m_thumbnailActionPaste = nullptr;
+    QAction* m_thumbnailActionInsertBlank = nullptr;
+    QAction* m_thumbnailActionInsertPages = nullptr;
+    QAction* m_thumbnailActionExtract = nullptr;
+    QAction* m_thumbnailActionReplace = nullptr;
+    QAction* m_thumbnailActionDelete = nullptr;
+    QAction* m_thumbnailActionRotateClockwise = nullptr;
+    QAction* m_thumbnailActionRotateCounterclockwise = nullptr;
+    QAction* m_thumbnailActionRotate180 = nullptr;
+    QAction* m_thumbnailActionRenameLabel = nullptr;
+    QAction* m_thumbnailActionResetLabels = nullptr;
+    std::vector<QAction*> m_thumbnailActions;
+    std::vector<QAction*> m_thumbnailAdditionalActions;
+
+    /// Pages copied by Cut / Copy Pages (document is immutable, so the copied
+    /// version of the document is kept together with the page indices)
+    QSharedPointer<pdf::PDFDocument> m_pageClipboardDocument;
+    std::vector<pdf::PDFInteger> m_pageClipboardPages;
     bool m_bookmarkChangeInProgress = false;
     bool m_notesSelectionChangeInProgress = false;
 
