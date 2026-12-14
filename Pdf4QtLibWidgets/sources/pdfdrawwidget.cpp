@@ -39,6 +39,7 @@
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QRubberBand>
 
 #include "pdfdbgheap.h"
 
@@ -153,6 +154,24 @@ void PDFWidget::setWheelMode(PDFWheelMode mode)
     {
         drawWidget->setWheelMode(mode);
     }
+}
+
+void PDFWidget::setInteractionMode(PDFInteractionMode mode)
+{
+    if (PDFDrawWidget* drawWidget = dynamic_cast<PDFDrawWidget*>(m_drawWidget))
+    {
+        drawWidget->setInteractionMode(mode);
+    }
+}
+
+PDFInteractionMode PDFWidget::getInteractionMode() const
+{
+    if (const PDFDrawWidget* drawWidget = dynamic_cast<const PDFDrawWidget*>(m_drawWidget))
+    {
+        return drawWidget->getInteractionMode();
+    }
+
+    return PDFInteractionMode::Select;
 }
 
 void PDFWidget::setWheelScrollSpeed(int horizontalPercent, int verticalPercent)
@@ -301,6 +320,122 @@ void PDFDrawWidget::setWheelMode(PDFWheelMode mode)
     m_wheelMode = mode;
 }
 
+void PDFDrawWidget::setInteractionMode(PDFInteractionMode mode)
+{
+    if (m_interactionMode == mode)
+    {
+        return;
+    }
+
+    m_interactionMode = mode;
+
+    if (m_isExclusiveMouseOperation && m_mouseOperation == MouseOperation::ZoomRectangle)
+    {
+        m_isExclusiveMouseOperation = false;
+        m_mouseOperation = MouseOperation::None;
+    }
+
+    if (m_zoomRubberBand)
+    {
+        m_zoomRubberBand->hide();
+    }
+
+    setToolTip(QString());
+    updateCursor();
+}
+
+bool PDFDrawWidget::isNavigationModeActive() const
+{
+    return m_isSpacePanActive || m_interactionMode != PDFInteractionMode::Select;
+}
+
+bool PDFDrawWidget::beginNavigationMouseOperation(QMouseEvent* event)
+{
+    if (event->button() != Qt::LeftButton)
+    {
+        return false;
+    }
+
+    const bool isZoom = !m_isSpacePanActive && m_interactionMode == PDFInteractionMode::Zoom;
+    m_mouseOperation = isZoom ? MouseOperation::ZoomRectangle : MouseOperation::Translate;
+    m_isExclusiveMouseOperation = true;
+    m_exclusiveMouseButton = Qt::LeftButton;
+    m_mousePressPosition = event->pos();
+    m_lastMousePosition = event->pos();
+    return true;
+}
+
+void PDFDrawWidget::startAutoScroll(QPoint position)
+{
+    m_mouseOperation = MouseOperation::AutoScroll;
+    m_autoScrollMousePosition = position;
+    m_autoScrollLastElapsedTimer.restart();
+    m_autoScrollOffset = QPointF(0.0, 0.0);
+    m_lastMousePosition = position;
+    m_autoScrollTimer.setInterval(10);
+    m_autoScrollTimer.start();
+}
+
+void PDFDrawWidget::performZoomTool(QPoint startPosition, QPoint endPosition, Qt::KeyboardModifiers modifiers)
+{
+    PDFDrawWidgetProxy* proxy = m_widget->getDrawWidgetProxy();
+    const QRect rectangle = QRect(startPosition, endPosition).normalized();
+    const int dragDistance = QApplication::startDragDistance();
+
+    if (rectangle.width() >= dragDistance && rectangle.height() >= dragDistance && width() > 0 && height() > 0)
+    {
+        // Zoom to the rectangle - the rectangle fills the view and its center is in the center of the view
+        const PDFReal factor = qMin(PDFReal(width()) / PDFReal(rectangle.width()), PDFReal(height()) / PDFReal(rectangle.height()));
+        const QPointF rectangleCenter = QRectF(rectangle).center();
+        proxy->zoom(proxy->getZoom() * factor, rectangleCenter);
+
+        const QPointF widgetCenter(width() * 0.5, height() * 0.5);
+        proxy->scrollByPixels((widgetCenter - rectangleCenter).toPoint());
+    }
+    else
+    {
+        // Click - zoom in, or zoom out with Alt / Ctrl, the point under the cursor stays
+        const bool zoomOut = modifiers.testFlag(Qt::AltModifier) || modifiers.testFlag(Qt::ControlModifier);
+        const PDFReal step = PDFDrawWidgetProxy::ZOOM_STEP * PDFDrawWidgetProxy::ZOOM_STEP;
+        const PDFReal zoom = zoomOut ? proxy->getZoom() / step : proxy->getZoom() * step;
+        proxy->zoom(zoom, QPointF(endPosition));
+    }
+}
+
+QCursor PDFDrawWidget::createZoomCursor(bool zoomIn)
+{
+    QPixmap pixmap(32, 32);
+    pixmap.fill(Qt::transparent);
+
+    {
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+
+        const QPointF center(12.0, 12.0);
+        const qreal radius = 8.0;
+
+        // White outline under the black drawing, so the cursor is visible on dark and light areas
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            const bool isOutline = pass == 0;
+            QPen pen(isOutline ? Qt::white : Qt::black, isOutline ? 4.0 : 2.0);
+            pen.setCapStyle(Qt::RoundCap);
+            painter.setPen(pen);
+            painter.setBrush(Qt::NoBrush);
+
+            painter.drawEllipse(center, radius, radius);
+            painter.drawLine(QPointF(18.0, 18.0), QPointF(27.0, 27.0));
+            painter.drawLine(QPointF(8.0, 12.0), QPointF(16.0, 12.0));
+            if (zoomIn)
+            {
+                painter.drawLine(QPointF(12.0, 8.0), QPointF(12.0, 16.0));
+            }
+        }
+    }
+
+    return QCursor(pixmap, 12, 12);
+}
+
 void PDFDrawWidget::setSmoothWheelScrolling(bool enabled)
 {
     m_smoothWheelScrolling = enabled;
@@ -360,6 +495,10 @@ void PDFDrawWidget::performMouseOperation(QPoint currentMousePosition)
             break;
         }
 
+        case MouseOperation::ZoomRectangle:
+            // Rectangle is updated in the mouse move event
+            break;
+
         default:
             Q_ASSERT(false);
     }
@@ -401,6 +540,20 @@ void PDFDrawWidget::keyPressEvent(QKeyEvent* event)
         return;
     }
 
+    // Holding the Space key pans the view temporarily
+    if (event->key() == Qt::Key_Space && event->modifiers() == Qt::NoModifier)
+    {
+        if (!event->isAutoRepeat())
+        {
+            m_isSpacePanActive = true;
+            setToolTip(QString());
+        }
+
+        updateCursor();
+        event->accept();
+        return;
+    }
+
     // Vertical navigation
     QScrollBar* verticalScrollbar = m_widget->getVerticalScrollbar();
     if (verticalScrollbar->isVisible())
@@ -432,17 +585,42 @@ void PDFDrawWidget::keyReleaseEvent(QKeyEvent* event)
 {
     event->ignore();
 
+    if (m_isSpacePanActive && event->key() == Qt::Key_Space && !event->isAutoRepeat())
+    {
+        // A drag started with the Space key continues until the mouse button is released
+        m_isSpacePanActive = false;
+        updateCursor();
+        event->accept();
+        return;
+    }
+
     if (processEvent<QKeyEvent, &IDrawWidgetInputInterface::keyReleaseEvent>(event))
     {
         return;
     }
 
+    // Zoom cursor follows the Alt / Ctrl modifiers
+    updateCursor();
     event->accept();
 }
 
 void PDFDrawWidget::mousePressEvent(QMouseEvent* event)
 {
     event->ignore();
+
+    if (m_isExclusiveMouseOperation)
+    {
+        // Another button during the pan / zoom is ignored
+        event->accept();
+        return;
+    }
+
+    if (isNavigationModeActive() && beginNavigationMouseOperation(event))
+    {
+        updateCursor();
+        event->accept();
+        return;
+    }
 
     if (processEvent<QMouseEvent, &IDrawWidgetInputInterface::mousePressEvent>(event))
     {
@@ -466,13 +644,13 @@ void PDFDrawWidget::mousePressEvent(QMouseEvent* event)
         }
         else
         {
-            m_mouseOperation = MouseOperation::AutoScroll;
-            m_autoScrollMousePosition = event->pos();
-            m_autoScrollLastElapsedTimer.restart();
-            m_autoScrollOffset = QPointF(0.0, 0.0);
+            // Dragging with the middle button pans the view, a click (without
+            // a movement) starts the automatic scrolling, see mouseReleaseEvent
+            m_mouseOperation = MouseOperation::Translate;
+            m_isExclusiveMouseOperation = true;
+            m_exclusiveMouseButton = Qt::MiddleButton;
+            m_mousePressPosition = event->pos();
             m_lastMousePosition = event->pos();
-            m_autoScrollTimer.setInterval(10);
-            m_autoScrollTimer.start();
         }
     }
 
@@ -484,6 +662,19 @@ void PDFDrawWidget::mouseDoubleClickEvent(QMouseEvent* event)
 {
     event->ignore();
 
+    if (m_isExclusiveMouseOperation || isNavigationModeActive())
+    {
+        // Second click of the pan / zoom tool is handled as a normal click
+        if (!m_isExclusiveMouseOperation)
+        {
+            beginNavigationMouseOperation(event);
+        }
+
+        updateCursor();
+        event->accept();
+        return;
+    }
+
     if (processEvent<QMouseEvent, &IDrawWidgetInputInterface::mouseDoubleClickEvent>(event))
     {
         return;
@@ -493,6 +684,49 @@ void PDFDrawWidget::mouseDoubleClickEvent(QMouseEvent* event)
 void PDFDrawWidget::mouseReleaseEvent(QMouseEvent* event)
 {
     event->ignore();
+
+    if (m_isExclusiveMouseOperation)
+    {
+        if (event->button() == m_exclusiveMouseButton)
+        {
+            const MouseOperation operation = m_mouseOperation;
+            m_isExclusiveMouseOperation = false;
+            m_mouseOperation = MouseOperation::None;
+
+            if (operation == MouseOperation::ZoomRectangle)
+            {
+                if (m_zoomRubberBand)
+                {
+                    m_zoomRubberBand->hide();
+                }
+                performZoomTool(m_mousePressPosition, event->pos(), event->modifiers());
+            }
+            else
+            {
+                QPoint difference = event->pos() - m_lastMousePosition;
+                m_widget->getDrawWidgetProxy()->scrollByPixels(difference);
+
+                const bool isClick = (event->pos() - m_mousePressPosition).manhattanLength() < QApplication::startDragDistance();
+                if (m_exclusiveMouseButton == Qt::MiddleButton && isClick)
+                {
+                    startAutoScroll(event->pos());
+                }
+            }
+
+            m_exclusiveMouseButton = Qt::NoButton;
+        }
+
+        updateCursor();
+        event->accept();
+        return;
+    }
+
+    if (isNavigationModeActive())
+    {
+        updateCursor();
+        event->accept();
+        return;
+    }
 
     if (processEvent<QMouseEvent, &IDrawWidgetInputInterface::mouseReleaseEvent>(event))
     {
@@ -530,6 +764,38 @@ void PDFDrawWidget::mouseReleaseEvent(QMouseEvent* event)
 void PDFDrawWidget::mouseMoveEvent(QMouseEvent* event)
 {
     event->ignore();
+
+    if (m_isExclusiveMouseOperation)
+    {
+        if (m_mouseOperation == MouseOperation::ZoomRectangle)
+        {
+            if (!m_zoomRubberBand)
+            {
+                m_zoomRubberBand = new QRubberBand(QRubberBand::Rectangle, this);
+            }
+
+            const QRect rectangle = QRect(m_mousePressPosition, event->pos()).normalized();
+            m_zoomRubberBand->setGeometry(rectangle);
+            m_zoomRubberBand->setVisible((event->pos() - m_mousePressPosition).manhattanLength() >= QApplication::startDragDistance());
+        }
+        else
+        {
+            performMouseOperation(event->pos());
+        }
+
+        updateCursor();
+        event->accept();
+        return;
+    }
+
+    if (isNavigationModeActive())
+    {
+        // Annotations and forms are not highlighted under the cursor
+        setToolTip(QString());
+        updateCursor();
+        event->accept();
+        return;
+    }
 
     if (processEvent<QMouseEvent, &IDrawWidgetInputInterface::mouseMoveEvent>(event))
     {
@@ -600,14 +866,30 @@ void PDFDrawWidget::updateCursor()
 {
     std::optional<QCursor> cursor;
 
-    for (IDrawWidgetInputInterface* inputInterface : m_widget->getInputInterfaces())
+    if (m_isExclusiveMouseOperation)
     {
-        cursor = inputInterface->getCursor();
-
-        if (cursor)
+        cursor = m_mouseOperation == MouseOperation::ZoomRectangle ? createZoomCursor(true) : QCursor(Qt::ClosedHandCursor);
+    }
+    else if (m_isSpacePanActive || m_interactionMode == PDFInteractionMode::Pan)
+    {
+        cursor = QCursor(Qt::OpenHandCursor);
+    }
+    else if (m_interactionMode == PDFInteractionMode::Zoom)
+    {
+        const Qt::KeyboardModifiers modifiers = QApplication::queryKeyboardModifiers();
+        cursor = createZoomCursor(!modifiers.testFlag(Qt::AltModifier) && !modifiers.testFlag(Qt::ControlModifier));
+    }
+    else
+    {
+        for (IDrawWidgetInputInterface* inputInterface : m_widget->getInputInterfaces())
         {
-            // We have found cursor
-            break;
+            cursor = inputInterface->getCursor();
+
+            if (cursor)
+            {
+                // We have found cursor
+                break;
+            }
         }
     }
 
@@ -624,6 +906,7 @@ void PDFDrawWidget::updateCursor()
                 break;
 
             case MouseOperation::AutoScroll:
+            case MouseOperation::ZoomRectangle:
                 cursor = QCursor(Qt::SizeAllCursor);
                 break;
 

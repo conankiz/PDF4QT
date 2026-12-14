@@ -18,6 +18,9 @@
         <file>resources/security.svg</file>
         <file>resources/zoom-fit.svg</file>
         <file>resources/page-single.svg</file>
+        <file>resources/tool-pan.svg</file>
+        <file>resources/tool-select.svg</file>
+        <file>resources/tool-zoom.svg</file>
         <file>resources/page-side-by-side.svg</file>
         <file>resources/page-one-full.svg</file>
         <file>resources/page-scrolling.svg</file>

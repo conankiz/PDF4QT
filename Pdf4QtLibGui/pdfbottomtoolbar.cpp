@@ -102,7 +102,7 @@ PDFBottomToolBar::PDFBottomToolBar(QMainWindow* mainWindow, PDFActionManager* ac
 
     QWidget* leftSpacer = new QWidget(this);
     leftSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    addWidget(leftSpacer);
+    m_leftSpacerAction = addWidget(leftSpacer);
 
     auto addManagerAction = [this](PDFActionManager::Action type)
     {
@@ -144,6 +144,20 @@ PDFBottomToolBar::PDFBottomToolBar(QMainWindow* mainWindow, PDFActionManager* ac
     connect(proxy, &pdf::PDFDrawWidgetProxy::pageLayoutChanged, this, &PDFBottomToolBar::updateUI);
 
     updateUI();
+}
+
+void PDFBottomToolBar::setInteractionModeActions(const std::vector<QAction*>& actions)
+{
+    // Mouse tools are placed just before the page navigation (as in the review applications)
+    const QList<QAction*> toolBarActions = this->actions();
+    const qsizetype spacerIndex = toolBarActions.indexOf(m_leftSpacerAction);
+    QAction* before = (spacerIndex != -1 && spacerIndex + 1 < toolBarActions.size()) ? toolBarActions[spacerIndex + 1] : nullptr;
+
+    for (QAction* action : actions)
+    {
+        insertAction(before, action);
+    }
+    insertSeparator(before);
 }
 
 void PDFBottomToolBar::updateUI()

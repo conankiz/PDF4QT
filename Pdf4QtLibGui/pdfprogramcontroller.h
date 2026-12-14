@@ -53,6 +53,7 @@ class PDFCMSManager;
 class PDFToolManager;
 class PDFWidgetFormManager;
 class PDFWidgetAnnotationManager;
+enum class PDFInteractionMode;
 }
 
 namespace pdfviewer
@@ -65,6 +66,7 @@ class PDFActionComboBox;
 class PDFFullscreenWidget;
 class PDFDocumentTabBar;
 class PDFProgramController;
+class PDFBottomToolBar;
 
 class IMainWindow
 {
@@ -308,6 +310,7 @@ public:
         Plugins         = 0x0008,   ///< Plugins
         TextToSpeech    = 0x0010,   ///< Text to speech
         DocumentTabs    = 0x0020,   ///< Multiple documents opened in tabs
+        InteractionModes = 0x0040,  ///< Pan, Select and Zoom tools (left mouse button modes)
         AllFeatures     = 0xFFFF,   ///< All features enabled
     };
     Q_DECLARE_FLAGS(Features, Feature)
@@ -498,6 +501,9 @@ private:
     int findDocumentTab(quint64 id) const;
     quint64 findDocumentTabByFile(const QString& absoluteFilePath) const;
     void openNextPendingDocument();
+    void initializeInteractionModes();
+    void setInteractionMode(pdf::PDFInteractionMode mode);
+    void updateInteractionModeActions();
 
     enum SettingFlag
     {
@@ -568,6 +574,10 @@ private:
     quint64 m_nextDocumentTabId = 1;
     bool m_isOpeningInNewTab = false;
     QStringList m_pendingDocuments;
+    PDFBottomToolBar* m_bottomToolBar = nullptr;
+    QAction* m_panModeAction = nullptr;
+    QAction* m_selectModeAction = nullptr;
+    QAction* m_zoomModeAction = nullptr;
 };
 
 }   // namespace pdfviewer

@@ -707,6 +707,9 @@ signals:
     /// \param documet Modified document
     void documentModified(pdf::PDFModifiedDocument document);
 
+    /// This signal is emitted, when a tool is activated or deactivated
+    void activeToolChanged();
+
 private:
     void onToolActivityChanged(bool active);
     void onToolActionTriggered(bool checked);
