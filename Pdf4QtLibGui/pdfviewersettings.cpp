@@ -333,7 +333,7 @@ PDFViewerSettings::ColorScheme PDFViewerSettings::getColorSchemeStatic()
 {
     QSettings settings(QSettings::IniFormat, QSettings::UserScope, QCoreApplication::organizationName(), QCoreApplication::applicationName());
     settings.beginGroup("ColorScheme");
-    const ColorScheme colorScheme = static_cast<ColorScheme>(settings.value("colorScheme", int(AutoScheme)).toInt());
+    const ColorScheme colorScheme = static_cast<ColorScheme>(settings.value("colorScheme", int(DarkScheme)).toInt());
     settings.endGroup();
 
     return colorScheme;
@@ -373,8 +373,8 @@ PDFViewerSettings::Settings::Settings() :
     m_signatureUseSystemStore(true),
     m_autoGenerateBookmarks(true),
     m_authorNameMode(pdf::PDFAuthorSettings::AuthorNameMode::Anonymous),
-    m_colorScheme(AutoScheme),
-    m_sidebarButtonIconSize(SidebarButtonIconSizeLarge),
+    m_colorScheme(DarkScheme),
+    m_sidebarButtonIconSize(SidebarButtonIconSizeSmall),
     m_showSidebarOnDocumentOpen(true),
     m_smoothWheelScrolling(true),
     m_wheelScrollHorizontalSpeedPercent(WHEEL_SCROLL_SPEED_PERCENT_DEFAULT),

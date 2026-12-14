@@ -74,21 +74,6 @@ public:
     /// Sets flag, if document was saved
     void setIsCurrentSaved(bool newIsCurrentSaved = true);
 
-signals:
-    /// This signals are emitted, when undo/redo action availability has
-    /// been changed (for example, user pressed undo/redo action)
-    void undoRedoStateChanged();
-
-    /// This signal is being emitted, when user performs undo/redo action.
-    /// Before signal is emitted, this object is in corrected state, as action
-    /// is performed.
-    /// \param document Document
-    void documentChangeRequest(pdf::PDFModifiedDocument document);
-
-private:
-    /// Clamps undo/redo steps so they fit the limits
-    void clampUndoRedoSteps();
-
     struct UndoRedoItem
     {
         explicit inline UndoRedoItem() = default;
@@ -104,6 +89,38 @@ private:
         pdf::PDFDocumentPointer newDocument;
         pdf::PDFModifiedDocument::ModificationFlags flags = pdf::PDFModifiedDocument::None;
     };
+
+    /// Complete undo/redo state of a single document. It is used to
+    /// switch between multiple opened documents (document tabs).
+    struct State
+    {
+        std::vector<UndoRedoItem> undoSteps;
+        std::vector<UndoRedoItem> redoSteps;
+        bool isCurrentSaved = true;
+    };
+
+    /// Returns the current undo/redo state
+    State getState() const;
+
+    /// Replaces the undo/redo state (for example, when another document
+    /// tab is activated). Steps are clamped to the current limits.
+    /// \param state New state
+    void setState(State state);
+
+signals:
+    /// This signals are emitted, when undo/redo action availability has
+    /// been changed (for example, user pressed undo/redo action)
+    void undoRedoStateChanged();
+
+    /// This signal is being emitted, when user performs undo/redo action.
+    /// Before signal is emitted, this object is in corrected state, as action
+    /// is performed.
+    /// \param document Document
+    void documentChangeRequest(pdf::PDFModifiedDocument document);
+
+private:
+    /// Clamps undo/redo steps so they fit the limits
+    void clampUndoRedoSteps();
 
     size_t m_undoLimit = 0;
     size_t m_redoLimit = 0;
