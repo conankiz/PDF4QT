@@ -3194,7 +3194,33 @@ void PDFProgramController::loadPlugins()
                 m_enabledPlugins << pluginName;
             }
 
-            pdf::PDFPlugin* plugin = qobject_cast<pdf::PDFPlugin*>(loader.instance());
+            // Root instance of the plugin library is shared by all plugin loaders, i.e. by all
+            // main windows (documents moved out of the tab bar have their own windows). Each
+            // controller binds the plugin to its own widget, so it creates its own instance,
+            // which is destroyed together with the controller.
+            pdf::PDFPlugin* plugin = nullptr;
+            if (QObject* rootInstance = loader.instance())
+            {
+                QObject* instance = rootInstance->metaObject()->newInstance();
+                plugin = qobject_cast<pdf::PDFPlugin*>(instance);
+                if (plugin)
+                {
+                    plugin->setParent(this);
+                }
+                else
+                {
+                    delete instance;
+
+                    // Plugin without an invokable constructor can be used only by a single window
+                    pdf::PDFPlugin* rootPlugin = qobject_cast<pdf::PDFPlugin*>(rootInstance);
+                    if (rootPlugin && !rootPlugin->property("pdf4qtPluginInUse").toBool())
+                    {
+                        rootPlugin->setProperty("pdf4qtPluginInUse", true);
+                        plugin = rootPlugin;
+                    }
+                }
+            }
+
             if (plugin)
             {
                 m_loadedPlugins.push_back(std::make_pair(m_plugins.back(), plugin));
