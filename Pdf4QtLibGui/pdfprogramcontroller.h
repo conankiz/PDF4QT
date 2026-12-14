@@ -30,6 +30,7 @@
 #include "pdfdocumentpropertiesdialog.h"
 #include "pdfplugin.h"
 #include "pdfbookmarkmanager.h"
+#include "pdfundoredomanager.h"
 
 #include <QObject>
 #include <QAction>
@@ -37,6 +38,7 @@
 #include <QActionGroup>
 #include <QFileSystemWatcher>
 
+#include <map>
 #include <array>
 
 class QMainWindow;
@@ -61,6 +63,8 @@ class PDFRecentFileManager;
 class PDFTextToSpeech;
 class PDFActionComboBox;
 class PDFFullscreenWidget;
+class PDFDocumentTabBar;
+class PDFProgramController;
 
 class IMainWindow
 {
@@ -74,6 +78,12 @@ public:
     virtual void setDocument(const pdf::PDFModifiedDocument& document) = 0;
     virtual void adjustToolbar(QToolBar* toolbar) = 0;
     virtual pdf::PDFTextSelection getSelectedText() const = 0;
+
+    /// Creates a new main window of the same kind, into which a document tab
+    /// dragged out of the tab bar is moved. The window is not shown yet.
+    /// \returns Program controller of the new window, or nullptr, if
+    ///          the main window does not support detached documents
+    virtual PDFProgramController* createWindowForDetachedDocument() { return nullptr; }
 };
 
 class PDF4QTLIBGUILIBSHARED_EXPORT PDFActionManager : public QObject
@@ -297,13 +307,46 @@ public:
         UndoRedo        = 0x0004,   ///< Undo/redo
         Plugins         = 0x0008,   ///< Plugins
         TextToSpeech    = 0x0010,   ///< Text to speech
+        DocumentTabs    = 0x0020,   ///< Multiple documents opened in tabs
         AllFeatures     = 0xFFFF,   ///< All features enabled
     };
     Q_DECLARE_FLAGS(Features, Feature)
 
+    /// State of a document opened in a document tab, which is not active. The active
+    /// document is held directly by the controller (document, undo/redo, view).
+    struct DocumentTabState
+    {
+        pdf::PDFDocumentPointer document;
+        std::vector<pdf::PDFSignatureVerificationResult> signatures;
+        PDFFileInfo fileInfo;
+        PDFUndoRedoManager::State undoRedoState;
+        pdf::PDFInteger pageIndex = 0;
+        pdf::PageLayout pageLayout = pdf::PageLayout::OneColumn;
+        pdf::PDFReal zoom = 1.0;
+        bool hasView = false;
+    };
+
+    /// Opens the document. If document tabs are enabled and a document is already
+    /// opened, the new document is opened in a new tab (or the tab of the same
+    /// file is activated). Documents requested during reading of another
+    /// document are opened after it, one after another.
     void openDocument(const QString& fileName);
     void setDocument(pdf::PDFModifiedDocument document, std::vector<pdf::PDFSignatureVerificationResult> signatureVerificationResult, bool isCurrentSaved);
     void closeDocument();
+
+    /// Closes all opened documents (all document tabs), without asking for saving
+    void closeAllDocuments();
+
+    /// Asks the user to save each modified document of all document tabs
+    /// \returns False, if the user cancelled the operation
+    bool askForSaveAllDocumentsBeforeClose();
+
+    /// Opens the document state (for example a document detached from another
+    /// window) in a new document tab and activates it.
+    void addDocumentTab(DocumentTabState state);
+
+    /// Returns tab bar of the opened documents (nullptr, if document tabs are not enabled)
+    PDFDocumentTabBar* getDocumentTabBar() const { return m_documentTabBar; }
 
     pdf::PDFWidget* getPdfWidget() const { return m_pdfWidget; }
     pdf::PDFToolManager* getToolManager() const { return  m_toolManager; }
@@ -441,6 +484,21 @@ private:
     void updateFileInfo(const QString& fileName);
     void updateFileWatcher(bool forceDisable = false);
 
+    bool isBusyReading() const;
+    void onDocumentTabChanged(int index);
+    void onDocumentTabCloseRequested(int index);
+    void onDocumentTabDetachRequested(int index, QPoint globalPosition);
+    DocumentTabState captureCurrentDocumentState() const;
+    void storeCurrentDocumentTab();
+    void activateDocumentTab(quint64 id);
+    void applyDocumentState(DocumentTabState state, bool isNewTab);
+    void removeCurrentDocumentTab();
+    void updateDocumentTabs();
+    quint64 createDocumentTab();
+    int findDocumentTab(quint64 id) const;
+    quint64 findDocumentTabByFile(const QString& absoluteFilePath) const;
+    void openNextPendingDocument();
+
     enum SettingFlag
     {
         NoSettings          = 0x0000,   ///< No feature
@@ -503,6 +561,13 @@ private:
     std::vector<std::pair<pdf::PDFPluginInfo, pdf::PDFPlugin*>> m_loadedPlugins;
     bool m_isFullscreenMode;
     PDFFullscreenWidget* m_fullscreenWidget;
+
+    PDFDocumentTabBar* m_documentTabBar = nullptr;
+    std::map<quint64, DocumentTabState> m_documentTabs;
+    quint64 m_currentDocumentTabId = 0;
+    quint64 m_nextDocumentTabId = 1;
+    bool m_isOpeningInNewTab = false;
+    QStringList m_pendingDocuments;
 };
 
 }   // namespace pdfviewer

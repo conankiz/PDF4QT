@@ -48,6 +48,7 @@
 #include "pdfadvancedtools.h"
 #include "pdfwidgetutils.h"
 #include "pdfactioncombobox.h"
+#include "pdfdocumenttabbar.h"
 
 #include <QPainter>
 #include <QFileDialog>
@@ -71,6 +72,7 @@
 #include <QtConcurrent/QtConcurrent>
 #include <QToolButton>
 #include <QActionGroup>
+#include <QVBoxLayout>
 
 #include "pdfdbgheap.h"
 
@@ -302,7 +304,19 @@ PDFEditorMainWindow::PDFEditorMainWindow(QWidget* parent) :
     ui->mainToolBar->addSeparator();
 
     m_programController->initialize(PDFProgramController::AllFeatures, this, this, m_actionManager, m_progress);
-    setCentralWidget(m_programController->getPdfWidget());
+
+    // Central area: tabs of the opened documents above the page view
+    QWidget* centralWidget = new QWidget(this);
+    centralWidget->setObjectName("centralDocumentArea");
+    QVBoxLayout* centralLayout = new QVBoxLayout(centralWidget);
+    centralLayout->setContentsMargins(0, 0, 0, 0);
+    centralLayout->setSpacing(0);
+    if (PDFDocumentTabBar* documentTabBar = m_programController->getDocumentTabBar())
+    {
+        centralLayout->addWidget(documentTabBar);
+    }
+    centralLayout->addWidget(m_programController->getPdfWidget(), 1);
+    setCentralWidget(centralWidget);
     setFocusProxy(m_programController->getPdfWidget());
 
     m_sidebarWidget = new PDFSidebarWidget(m_programController->getPdfWidget()->getDrawWidgetProxy(), m_programController->getTextToSpeech(), m_programController->getCertificateStore(), m_programController->getBookmarkManager(), m_programController->getSettings(), true, this);
@@ -599,7 +613,7 @@ void PDFEditorMainWindow::closeEvent(QCloseEvent* event)
     }
     else
     {
-        if (!m_programController->askForSaveDocumentBeforeClose())
+        if (!m_programController->askForSaveAllDocumentsBeforeClose())
         {
             // User cancelled close operation
             event->ignore();
@@ -611,7 +625,7 @@ void PDFEditorMainWindow::closeEvent(QCloseEvent* event)
             m_programController->writeSettings();
         }
 
-        m_programController->closeDocument();
+        m_programController->closeAllDocuments();
         event->accept();
     }
 }
@@ -644,13 +658,30 @@ void PDFEditorMainWindow::dropEvent(QDropEvent* event)
 {
     if (event->mimeData()->hasUrls())
     {
-        QList<QUrl> urls = event->mimeData()->urls();
-        if (urls.size() == 1)
+        // Each dropped file is opened in its own tab
+        const QList<QUrl> urls = event->mimeData()->urls();
+        bool accepted = false;
+        for (const QUrl& url : urls)
         {
-            m_programController->openDocument(urls.front().toLocalFile());
+            if (url.isLocalFile())
+            {
+                m_programController->openDocument(url.toLocalFile());
+                accepted = true;
+            }
+        }
+
+        if (accepted)
+        {
             event->acceptProposedAction();
         }
     }
+}
+
+PDFProgramController* PDFEditorMainWindow::createWindowForDetachedDocument()
+{
+    PDFEditorMainWindow* window = new PDFEditorMainWindow();
+    window->setAttribute(Qt::WA_DeleteOnClose);
+    return window->getProgramController();
 }
 
 }   // namespace pdfviewer

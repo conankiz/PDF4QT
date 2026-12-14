@@ -181,16 +181,20 @@ void PDFWidgetUtils::style(QWidget* widget)
     }
 }
 
+Qt::ColorScheme PDFWidgetUtils::s_requestedColorScheme = Qt::ColorScheme::Unknown;
+
 void PDFWidgetUtils::setDarkTheme(bool isLightTheme, bool isDarkTheme)
 {
     if (isLightTheme)
     {
         QApplication::styleHints()->setColorScheme(Qt::ColorScheme::Light);
+        s_requestedColorScheme = Qt::ColorScheme::Light;
     }
 
     if (isDarkTheme)
     {
         QApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+        s_requestedColorScheme = Qt::ColorScheme::Dark;
     }
 
     if (PDFWidgetUtils::isDarkTheme())
@@ -210,34 +214,38 @@ void PDFWidgetUtils::setDarkTheme(bool isLightTheme, bool isDarkTheme)
 
         QPalette darkPalette = QApplication::palette();
 
+        // Neutral dark gray palette (panels, toolbars and tabs in shades of gray,
+        // like the CAD/construction review applications), easy on the eyes
+        // around the white drawings.
+
         // Basic colors
-        darkPalette.setColor(QPalette::WindowText, QColor(240, 246, 252));
-        darkPalette.setColor(QPalette::Button, QColor(53, 53, 53));
-        darkPalette.setColor(QPalette::Light, QColor(70, 70, 70));
-        darkPalette.setColor(QPalette::Midlight, QColor(60, 60, 60));
-        darkPalette.setColor(QPalette::Dark, QColor(35, 35, 35));
-        darkPalette.setColor(QPalette::Mid, QColor(40, 40, 40));
+        darkPalette.setColor(QPalette::WindowText, QColor(235, 235, 235));
+        darkPalette.setColor(QPalette::Button, QColor(60, 60, 60));
+        darkPalette.setColor(QPalette::Light, QColor(85, 85, 85));
+        darkPalette.setColor(QPalette::Midlight, QColor(72, 72, 72));
+        darkPalette.setColor(QPalette::Dark, QColor(30, 30, 30));
+        darkPalette.setColor(QPalette::Mid, QColor(45, 45, 45));
 
         // Texts
-        darkPalette.setColor(QPalette::Text, QColor(220, 220, 220));
+        darkPalette.setColor(QPalette::Text, QColor(230, 230, 230));
         darkPalette.setColor(QPalette::BrightText, Qt::red);
-        darkPalette.setColor(QPalette::ButtonText, QColor(220, 220, 220));
+        darkPalette.setColor(QPalette::ButtonText, QColor(230, 230, 230));
 
         // Background
-        darkPalette.setColor(QPalette::Base, QColor(13, 17, 23));
-        darkPalette.setColor(QPalette::Window, QColor(1, 4, 9));
+        darkPalette.setColor(QPalette::Base, QColor(37, 37, 38));
+        darkPalette.setColor(QPalette::Window, QColor(45, 45, 48));
         darkPalette.setColor(QPalette::Shadow, QColor(20, 20, 20));
 
         // Highlight
-        darkPalette.setColor(QPalette::Highlight, QColor(42, 130, 218));    // Barva výběru
-        darkPalette.setColor(QPalette::HighlightedText, Qt::black);         // Text ve výběru
+        darkPalette.setColor(QPalette::Highlight, QColor(0, 120, 215));     // Barva výběru
+        darkPalette.setColor(QPalette::HighlightedText, Qt::white);         // Text ve výběru
 
         // Links
         darkPalette.setColor(QPalette::Link, QColor(42, 130, 218));         // Odkazy
         darkPalette.setColor(QPalette::LinkVisited, QColor(100, 100, 150)); // Navštívené odkazy
 
         // Alternative background
-        darkPalette.setColor(QPalette::AlternateBase, QColor(66, 66, 66));  // Např. střídavé řádky v tabulce
+        darkPalette.setColor(QPalette::AlternateBase, QColor(50, 50, 52));  // Např. střídavé řádky v tabulce
 
         // Special roles
         darkPalette.setColor(QPalette::NoRole, QColor(0, 0, 0, 0));
@@ -261,7 +269,7 @@ void PDFWidgetUtils::setDarkTheme(bool isLightTheme, bool isDarkTheme)
         darkPalette.setColor(QPalette::PlaceholderText, QColor(150, 150, 150));
 
         // Accents (Qt 6.5+)
-        darkPalette.setColor(QPalette::Accent, QColor(42, 130, 218));
+        darkPalette.setColor(QPalette::Accent, QColor(0, 120, 215));
 
         QApplication::setPalette(darkPalette);
     }
@@ -269,6 +277,13 @@ void PDFWidgetUtils::setDarkTheme(bool isLightTheme, bool isDarkTheme)
 
 bool PDFWidgetUtils::isDarkTheme()
 {
+    if (s_requestedColorScheme != Qt::ColorScheme::Unknown)
+    {
+        // Some platforms (for example X11 without a platform theme) ignore the
+        // requested color scheme, the scheme requested by the user is used anyway.
+        return s_requestedColorScheme == Qt::ColorScheme::Dark;
+    }
+
     Qt::ColorScheme colorScheme = QApplication::styleHints()->colorScheme();
     return colorScheme == Qt::ColorScheme::Dark;
 }
