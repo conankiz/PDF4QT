@@ -33,6 +33,8 @@
 #include <QTimer>
 #include <QElapsedTimer>
 
+class QRubberBand;
+
 namespace pdf
 {
 class PDFDocument;
@@ -67,6 +69,16 @@ enum class PDFWheelMode
     Zoom,                   ///< Wheel zooms around the cursor, Ctrl + wheel scrolls (as in CAD applications)
     ZoomInSinglePageLayout  ///< Wheel zooms in the page layouts showing whole pages (single page, two pages),
                             ///< and scrolls in the continuous (scrolling) layouts
+};
+
+/// Action of the left mouse button in the page view, when no tool is active.
+/// The view can be always panned temporarily by holding the Space key or by
+/// dragging with the middle mouse button.
+enum class PDFInteractionMode
+{
+    Select, ///< Annotations (markups), form fields and links are selected and edited
+    Pan,    ///< The left mouse button pans the view, annotations and form fields are not changed
+    Zoom    ///< Click zooms in, Alt / Ctrl + click zooms out, drag zooms to the dragged rectangle
 };
 
 class PDF4QTLIBWIDGETSSHARED_EXPORT PDFWidget : public QWidget
@@ -113,6 +125,13 @@ public:
     /// the other action (zoom or scroll), Shift + wheel scrolls horizontally.
     /// \param mode Wheel mode
     void setWheelMode(PDFWheelMode mode);
+
+    /// Sets the action of the left mouse button (when no tool is active)
+    /// \param mode Interaction mode
+    void setInteractionMode(PDFInteractionMode mode);
+
+    /// Returns the action of the left mouse button (when no tool is active)
+    PDFInteractionMode getInteractionMode() const;
 
     /// Sets mouse wheel scrolling speed multipliers in percent.
     /// The value 100 means default speed, values above 100 increase speed,
@@ -190,6 +209,13 @@ public:
     /// \param mode Wheel mode
     void setWheelMode(PDFWheelMode mode);
 
+    /// Sets the action of the left mouse button (when no tool is active)
+    /// \param mode Interaction mode
+    void setInteractionMode(PDFInteractionMode mode);
+
+    /// Returns the action of the left mouse button
+    PDFInteractionMode getInteractionMode() const { return m_interactionMode; }
+
     /// Sets mouse wheel scrolling speed multipliers in percent.
     /// The value 100 means default speed, values above 100 increase speed,
     /// and values below 100 decrease speed.
@@ -234,8 +260,26 @@ private:
     {
         None,
         Translate,
-        AutoScroll
+        AutoScroll,
+        ZoomRectangle
     };
+
+    /// Returns true, if the mouse is used for the navigation only (pan or zoom),
+    /// so the mouse events are not passed to the annotations, forms and tools.
+    bool isNavigationModeActive() const;
+
+    /// Starts the pan / zoom by the left mouse button in the navigation mode
+    /// \returns True, if the operation was started
+    bool beginNavigationMouseOperation(QMouseEvent* event);
+
+    /// Starts the automatic scrolling (middle mouse button click)
+    void startAutoScroll(QPoint position);
+
+    /// Zooms in (or out) by a click, or zooms to the dragged rectangle
+    void performZoomTool(QPoint startPosition, QPoint endPosition, Qt::KeyboardModifiers modifiers);
+
+    /// Creates cursor of the zoom tool (magnifier with a plus or minus sign)
+    static QCursor createZoomCursor(bool zoomIn);
 
     /// Performs the mouse operation (under the current mouse position)
     /// \param currentMousePosition Current position of the mouse
@@ -253,6 +297,12 @@ private:
     QImage m_blend2DframeBuffer;
     bool m_smoothWheelScrolling = true;
     PDFWheelMode m_wheelMode = PDFWheelMode::Scroll;
+    PDFInteractionMode m_interactionMode = PDFInteractionMode::Select;
+    bool m_isSpacePanActive = false;
+    bool m_isExclusiveMouseOperation = false;
+    Qt::MouseButton m_exclusiveMouseButton = Qt::NoButton;
+    QPoint m_mousePressPosition;
+    QRubberBand* m_zoomRubberBand = nullptr;
     PDFReal m_horizontalWheelScrollSpeed = 1.0;
     PDFReal m_verticalWheelScrollSpeed = 1.0;
 };

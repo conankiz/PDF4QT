@@ -232,6 +232,15 @@ public:
     /// Clears the selection
     void clearSelection();
 
+    /// When enabled, a drag on an empty area of a page selects the annotations
+    /// by a rubber band also without the Ctrl / Shift modifier (the selection is
+    /// replaced). Otherwise, such drag is not accepted, so the view is panned.
+    /// \param enabled Rubber band without modifiers
+    void setRubberBandWithoutModifier(bool enabled) { m_rubberBandWithoutModifier = enabled; }
+
+    /// Returns true, if a drag on an empty area selects by a rubber band without modifiers
+    bool isRubberBandWithoutModifier() const { return m_rubberBandWithoutModifier; }
+
     /// Selects all selectable annotations on the pages, which are currently displayed
     void selectAllAnnotations();
 
@@ -817,6 +826,7 @@ private:
     PDFObjectReference m_editableAnnotation;    ///< Annotation to be edited or deleted
     PDFObjectReference m_editableAnnotationPage;    ///< Page of annotation above
     bool m_suppressLinkActivationOnRelease = false;
+    bool m_rubberBandWithoutModifier = false;   ///< Drag on an empty area selects by a rubber band also without modifiers
     bool m_isLinkPressed = false;               ///< The mouse button was pressed over a link (so its release can activate it)
     PDFObjectReference m_pendingDeselection;    ///< Selected annotation clicked with a modifier, it is deselected on release (if it is not dragged)
 

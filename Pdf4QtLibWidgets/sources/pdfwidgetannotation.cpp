@@ -2224,10 +2224,12 @@ void PDFWidgetAnnotationManager::mousePressEvent(QWidget* widget, QMouseEvent* e
         }
 
         // 5) Empty area of the page - rubber band selection, or clearing of the selection.
-        //    Plain click is not accepted, so the widget can scroll the document by mouse drag.
+        //    Plain click is not accepted, so the widget can scroll the document by mouse drag
+        //    (unless the rubber band is used also without the modifiers - then the selection
+        //    is replaced by the rubber band and the view is panned by the other means).
         QPointF pagePoint;
         pageIndex = m_proxy->getPageUnderPoint(event->pos(), &pagePoint);
-        if (isSelectionModifier && pageIndex != -1)
+        if ((isSelectionModifier || m_rubberBandWithoutModifier) && pageIndex != -1)
         {
             const PDFWidgetSnapshot snapshot = m_proxy->getSnapshot();
             if (const PDFWidgetSnapshot::SnapshotItem* snapshotItem = snapshot.getPageSnapshot(pageIndex))
@@ -2244,7 +2246,13 @@ void PDFWidgetAnnotationManager::mousePressEvent(QWidget* widget, QMouseEvent* e
                     m_interaction.deviceToPage = deviceToPage;
                     m_interaction.startDevicePosition = event->pos();
                     m_interaction.currentDevicePosition = event->pos();
-                    m_interaction.isAdditive = true;
+                    m_interaction.isAdditive = isSelectionModifier;
+
+                    if (!isSelectionModifier && hasSelection())
+                    {
+                        clearSelection();
+                    }
+
                     event->accept();
                     requestRepaint();
                     return;

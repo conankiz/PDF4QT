@@ -726,7 +726,8 @@ void PDFProgramController::initialize(Features features,
 
     // Page arrangement, display mode (one full page / scrolling pages), navigation
     // and page size at the bottom of the window
-    m_mainWindow->addToolBar(Qt::BottomToolBarArea, new PDFBottomToolBar(m_mainWindow, m_actionManager, m_pdfWidget));
+    m_bottomToolBar = new PDFBottomToolBar(m_mainWindow, m_actionManager, m_pdfWidget);
+    m_mainWindow->addToolBar(Qt::BottomToolBarArea, m_bottomToolBar);
     connect(m_pdfWidget, &pdf::PDFWidget::pageRenderingErrorsChanged, this, &PDFProgramController::onPageRenderingErrorsChanged, Qt::QueuedConnection);
     connect(m_settings, &PDFViewerSettings::settingsChanged, this, &PDFProgramController::onViewerSettingsChanged);
     connect(m_CMSManager, &pdf::PDFCMSManager::colorManagementSystemChanged, this, &PDFProgramController::onColorManagementSystemChanged);
@@ -771,6 +772,116 @@ void PDFProgramController::initialize(Features features,
     {
         loadPlugins();
     }
+
+    if (features.testFlag(InteractionModes) && m_toolManager)
+    {
+        initializeInteractionModes();
+    }
+}
+
+void PDFProgramController::initializeInteractionModes()
+{
+    auto createAction = [this](const QString& iconFileName, const QString& text, const QString& objectName, const QKeySequence& shortcut, pdf::PDFInteractionMode mode)
+    {
+        QAction* action = new QAction(QIcon(iconFileName), text, this);
+        action->setObjectName(objectName);
+        action->setCheckable(true);
+        action->setShortcut(shortcut);
+        action->setToolTip(QString("%1 (%2)").arg(text, shortcut.toString(QKeySequence::NativeText)));
+        connect(action, &QAction::triggered, this, [this, mode]() { setInteractionMode(mode); });
+        m_actionManager->addAdditionalAction(action);
+        return action;
+    };
+
+    m_panModeAction = createAction(":/resources/tool-pan.svg", tr("Pan"), "actionInteractionPan", QKeySequence("Shift+V"), pdf::PDFInteractionMode::Pan);
+    m_selectModeAction = createAction(":/resources/tool-select.svg", tr("Select"), "actionInteractionSelect", QKeySequence("V"), pdf::PDFInteractionMode::Select);
+    m_zoomModeAction = createAction(":/resources/tool-zoom.svg", tr("Zoom Tool"), "actionInteractionZoom", QKeySequence("Z"), pdf::PDFInteractionMode::Zoom);
+
+    // Shortcuts work also when the bottom tool bar is hidden
+    m_mainWindow->addActions({ m_panModeAction, m_selectModeAction, m_zoomModeAction });
+
+    QAction* selectTextAction = m_actionManager->getAction(PDFActionManager::ToolSelectText);
+    if (selectTextAction && selectTextAction->shortcut().isEmpty())
+    {
+        selectTextAction->setShortcut(QKeySequence("Shift+T"));
+        selectTextAction->setToolTip(QString("%1 (%2)").arg(selectTextAction->text().remove('&'), selectTextAction->shortcut().toString(QKeySequence::NativeText)));
+        m_mainWindow->addAction(selectTextAction);
+    }
+
+    std::vector<QAction*> actions = { m_panModeAction, m_selectModeAction };
+    if (selectTextAction)
+    {
+        actions.push_back(selectTextAction);
+    }
+    actions.push_back(m_zoomModeAction);
+
+    if (m_bottomToolBar)
+    {
+        m_bottomToolBar->setInteractionModeActions(actions);
+    }
+
+    connect(m_toolManager, &pdf::PDFToolManager::activeToolChanged, this, [this]()
+    {
+        // A tool has the precedence, the mouse returns to the selection after the tool
+        if (m_toolManager->getActiveTool())
+        {
+            m_pdfWidget->setInteractionMode(pdf::PDFInteractionMode::Select);
+        }
+        updateInteractionModeActions();
+    });
+
+    connect(m_pdfWidget, &pdf::PDFWidget::sceneActivityChanged, this, [this]()
+    {
+        // While the page content is being edited, the scene uses its own tools
+        // and single letter shortcuts (for example V for a vertical line)
+        if (m_pdfWidget->isAnySceneActive(nullptr))
+        {
+            m_pdfWidget->setInteractionMode(pdf::PDFInteractionMode::Select);
+        }
+        updateInteractionModeActions();
+    });
+
+    setInteractionMode(pdf::PDFInteractionMode::Select);
+}
+
+void PDFProgramController::setInteractionMode(pdf::PDFInteractionMode mode)
+{
+    if (m_toolManager)
+    {
+        m_toolManager->setActiveTool(nullptr);
+    }
+
+    m_pdfWidget->setInteractionMode(mode);
+
+    if (pdf::PDFWidgetAnnotationManager* annotationManager = m_pdfWidget->getAnnotationManager())
+    {
+        // As in the review applications, a drag on an empty area selects the markups,
+        // the view is panned by the Pan tool, Space or the middle mouse button
+        annotationManager->setRubberBandWithoutModifier(m_selectModeAction != nullptr);
+    }
+
+    updateInteractionModeActions();
+}
+
+void PDFProgramController::updateInteractionModeActions()
+{
+    if (!m_selectModeAction)
+    {
+        return;
+    }
+
+    const bool isToolActive = m_toolManager && m_toolManager->getActiveTool();
+    const bool isSceneActive = m_pdfWidget->isAnySceneActive(nullptr);
+    const pdf::PDFInteractionMode mode = m_pdfWidget->getInteractionMode();
+
+    for (QAction* action : { m_panModeAction, m_selectModeAction, m_zoomModeAction })
+    {
+        action->setEnabled(!isSceneActive);
+    }
+
+    m_panModeAction->setChecked(!isToolActive && mode == pdf::PDFInteractionMode::Pan);
+    m_selectModeAction->setChecked(!isToolActive && mode == pdf::PDFInteractionMode::Select);
+    m_zoomModeAction->setChecked(!isToolActive && mode == pdf::PDFInteractionMode::Zoom);
 }
 
 void PDFProgramController::initActionComboBox(PDFActionComboBox* comboBox)

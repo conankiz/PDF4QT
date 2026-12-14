@@ -28,6 +28,8 @@
 
 #include <QToolBar>
 
+#include <vector>
+
 class QAction;
 class QLabel;
 class QSpinBox;
@@ -64,6 +66,11 @@ public:
     /// page count and size of the current page)
     void updateUI();
 
+    /// Inserts the actions of the mouse tools (pan, select, select text, zoom)
+    /// before the page navigation
+    /// \param actions Actions
+    void setInteractionModeActions(const std::vector<QAction*>& actions);
+
     /// Returns the page layout for the given arrangement and display mode
     /// \param sideBySide Two pages side by side (otherwise a single page)
     /// \param scrolling Continuous scrolling (otherwise one full page at a time)
@@ -88,6 +95,7 @@ private:
     QAction* m_oneFullPageAction;
     QAction* m_scrollingPagesAction;
     QSpinBox* m_pageNumberSpinBox;
+    QAction* m_leftSpacerAction = nullptr;
     QLabel* m_pageCountLabel;
     QLabel* m_pageSizeLabel;
     bool m_isUpdatingUI;

@@ -51,6 +51,7 @@ class PDFCMSManager;
 class PDFToolManager;
 class PDFWidgetFormManager;
 class PDFWidgetAnnotationManager;
+enum class PDFInteractionMode;
 }
 
 namespace pdfviewer
@@ -61,6 +62,7 @@ class PDFRecentFileManager;
 class PDFTextToSpeech;
 class PDFActionComboBox;
 class PDFFullscreenWidget;
+class PDFBottomToolBar;
 
 class IMainWindow
 {
@@ -297,6 +299,7 @@ public:
         UndoRedo        = 0x0004,   ///< Undo/redo
         Plugins         = 0x0008,   ///< Plugins
         TextToSpeech    = 0x0010,   ///< Text to speech
+        InteractionModes = 0x0040,  ///< Pan, Select and Zoom tools (left mouse button modes)
         AllFeatures     = 0xFFFF,   ///< All features enabled
     };
     Q_DECLARE_FLAGS(Features, Feature)
@@ -441,6 +444,10 @@ private:
     void updateFileInfo(const QString& fileName);
     void updateFileWatcher(bool forceDisable = false);
 
+    void initializeInteractionModes();
+    void setInteractionMode(pdf::PDFInteractionMode mode);
+    void updateInteractionModeActions();
+
     enum SettingFlag
     {
         NoSettings          = 0x0000,   ///< No feature
@@ -503,6 +510,11 @@ private:
     std::vector<std::pair<pdf::PDFPluginInfo, pdf::PDFPlugin*>> m_loadedPlugins;
     bool m_isFullscreenMode;
     PDFFullscreenWidget* m_fullscreenWidget;
+
+    PDFBottomToolBar* m_bottomToolBar = nullptr;
+    QAction* m_panModeAction = nullptr;
+    QAction* m_selectModeAction = nullptr;
+    QAction* m_zoomModeAction = nullptr;
 };
 
 }   // namespace pdfviewer
