@@ -61,6 +61,7 @@
 #include "pdfactioncombobox.h"
 #include "pdffullscreenwidget.h"
 #include "pdfpagegeometry.h"
+#include "pdfdocumenttabbar.h"
 
 #include <QMenu>
 #include <QPrinter>
@@ -76,6 +77,9 @@
 #include <QXmlStreamWriter>
 #include <QMenuBar>
 #include <QComboBox>
+#include <QSignalBlocker>
+#include <QStyle>
+#include <QTimer>
 
 #include "pdfdbgheap.h"
 
@@ -765,6 +769,15 @@ void PDFProgramController::initialize(Features features,
     if (features.testFlag(Plugins))
     {
         loadPlugins();
+    }
+
+    if (features.testFlag(DocumentTabs))
+    {
+        m_documentTabBar = new PDFDocumentTabBar(m_mainWindow);
+        m_documentTabBar->hide();
+        connect(m_documentTabBar, &PDFDocumentTabBar::currentChanged, this, &PDFProgramController::onDocumentTabChanged);
+        connect(m_documentTabBar, &PDFDocumentTabBar::tabCloseRequested, this, &PDFProgramController::onDocumentTabCloseRequested);
+        connect(m_documentTabBar, &PDFDocumentTabBar::tabDetachRequested, this, &PDFProgramController::onDocumentTabDetachRequested);
     }
 }
 
@@ -2073,6 +2086,11 @@ void PDFProgramController::updateActionsAvailability()
     }
 
     m_actionManager->setEnabled(PDFActionManager::Open, !isBusy);
+
+    if (m_documentTabBar)
+    {
+        m_documentTabBar->setEnabled(!isBusy);
+    }
     m_actionManager->setEnabled(PDFActionManager::Close, hasValidDocument);
     m_actionManager->setEnabled(PDFActionManager::Quit, !isBusy);
     m_actionManager->setEnabled(PDFActionManager::Options, !isBusy);
@@ -2223,8 +2241,39 @@ void PDFProgramController::updateFileWatcher(bool forceDisable)
 
 void PDFProgramController::openDocument(const QString& fileName)
 {
-    // First close old document
-    closeDocument();
+    if (m_futureWatcher)
+    {
+        // Another document is being read, open this one after it
+        m_pendingDocuments << fileName;
+        return;
+    }
+
+    m_isOpeningInNewTab = m_documentTabBar && m_pdfDocument;
+    if (m_isOpeningInNewTab)
+    {
+        const QString absoluteFilePath = QFileInfo(fileName).absoluteFilePath();
+        if (const quint64 id = findDocumentTabByFile(absoluteFilePath))
+        {
+            // Document is already opened, activate its tab
+            m_isOpeningInNewTab = false;
+            m_documentTabBar->setCurrentIndex(findDocumentTab(id));
+            openNextPendingDocument();
+            return;
+        }
+
+        if (m_isFullscreenMode)
+        {
+            leaveFullscreenMode();
+        }
+
+        // Current document stays opened in its tab
+        storeCurrentDocumentTab();
+    }
+    else
+    {
+        // First close old document
+        closeDocument();
+    }
 
     updateFileInfo(fileName);
 
@@ -2280,6 +2329,20 @@ void PDFProgramController::onDocumentReadingFinished()
     m_futureWatcher->deleteLater();
     m_futureWatcher = nullptr;
 
+    const bool isOpeningInNewTab = m_isOpeningInNewTab;
+    m_isOpeningInNewTab = false;
+
+    if (isOpeningInNewTab && result.result != pdf::PDFDocumentReader::Result::OK)
+    {
+        // The document of the current tab stays opened, restore its file
+        auto it = m_documentTabs.find(m_currentDocumentTabId);
+        if (it != m_documentTabs.end())
+        {
+            m_fileInfo = it->second.fileInfo;
+            updateFileWatcher();
+        }
+    }
+
     switch (result.result)
     {
         case pdf::PDFDocumentReader::Result::OK:
@@ -2290,6 +2353,13 @@ void PDFProgramController::onDocumentReadingFinished()
 
             // We add file to recent files only, if we have successfully read the document
             m_recentFileManager->addRecentFile(m_fileInfo.originalFileName);
+
+            if (m_documentTabBar)
+            {
+                // The previous document (if any) was stored in its tab
+                // (it holds the document, so the old pointer stays valid).
+                m_currentDocumentTabId = createDocumentTab();
+            }
 
             m_pdfDocument = qMove(result.document);
             m_signatures = qMove(result.signatures);
@@ -2349,6 +2419,8 @@ void PDFProgramController::onDocumentReadingFinished()
             break; // Do nothing, user cancelled the document reading
     }
     updateActionsAvailability();
+    updateTitle();
+    openNextPendingDocument();
 }
 
 void PDFProgramController::onDocumentModified(pdf::PDFModifiedDocument document)
@@ -2503,12 +2575,414 @@ void PDFProgramController::closeDocument()
         savePageLayoutPerDocument();
     }
 
+    if (m_documentTabBar && m_currentDocumentTabId && m_documentTabBar->count() > 1)
+    {
+        // Another document tab is activated instead of the closed document
+        removeCurrentDocumentTab();
+        return;
+    }
+
     m_signatures.clear();
     setDocument(pdf::PDFModifiedDocument(), {}, true);
     m_pdfDocument.reset();
     updateActionsAvailability();
     updateTitle();
     updateFileInfo(QString());
+    removeCurrentDocumentTab();
+}
+
+void PDFProgramController::closeAllDocuments()
+{
+    if (m_documentTabBar)
+    {
+        QSettings settings(QSettings::IniFormat, QSettings::UserScope, QCoreApplication::organizationName(), QCoreApplication::applicationName());
+        settings.beginGroup("LastOpenedDocumentPages");
+
+        // Inactive tabs are removed directly, without activation
+        for (auto it = m_documentTabs.begin(); it != m_documentTabs.end();)
+        {
+            if (it->first == m_currentDocumentTabId)
+            {
+                ++it;
+                continue;
+            }
+
+            const DocumentTabState& state = it->second;
+            if (state.document && state.hasView && !state.fileInfo.absoluteFilePath.isEmpty())
+            {
+                settings.setValue(state.fileInfo.absoluteFilePath, int(state.pageIndex));
+            }
+
+            const int index = findDocumentTab(it->first);
+            if (index != -1)
+            {
+                QSignalBlocker blocker(m_documentTabBar);
+                m_documentTabBar->removeTab(index);
+            }
+
+            it = m_documentTabs.erase(it);
+        }
+
+        settings.endGroup();
+    }
+
+    closeDocument();
+}
+
+bool PDFProgramController::askForSaveAllDocumentsBeforeClose()
+{
+    if (!askForSaveDocumentBeforeClose())
+    {
+        return false;
+    }
+
+    if (!m_documentTabBar)
+    {
+        return true;
+    }
+
+    std::vector<quint64> modifiedTabs;
+    for (int i = 0; i < m_documentTabBar->count(); ++i)
+    {
+        const quint64 id = m_documentTabBar->tabData(i).toULongLong();
+        auto it = m_documentTabs.find(id);
+        if (id != m_currentDocumentTabId && it != m_documentTabs.end() && it->second.document && !it->second.undoRedoState.isCurrentSaved)
+        {
+            modifiedTabs.push_back(id);
+        }
+    }
+
+    for (const quint64 id : modifiedTabs)
+    {
+        // Activate the tab, so the user sees, which document is being asked for
+        m_documentTabBar->setCurrentIndex(findDocumentTab(id));
+        if (m_currentDocumentTabId != id || !askForSaveDocumentBeforeClose())
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void PDFProgramController::addDocumentTab(DocumentTabState state)
+{
+    if (!m_documentTabBar || isBusyReading() || !state.document)
+    {
+        return;
+    }
+
+    if (m_isFullscreenMode)
+    {
+        leaveFullscreenMode();
+    }
+
+    storeCurrentDocumentTab();
+    m_currentDocumentTabId = createDocumentTab();
+    applyDocumentState(std::move(state), true);
+}
+
+bool PDFProgramController::isBusyReading() const
+{
+    return (m_futureWatcher && m_futureWatcher->isRunning()) || m_isBusy;
+}
+
+void PDFProgramController::onDocumentTabChanged(int index)
+{
+    if (index == -1)
+    {
+        return;
+    }
+
+    const quint64 id = m_documentTabBar->tabData(index).toULongLong();
+    if (id == m_currentDocumentTabId)
+    {
+        return;
+    }
+
+    if (isBusyReading() || (m_currentDocumentTabId && !askForWriteUnwrittenChanges()))
+    {
+        // Tab can't be switched now, select the current tab again
+        QSignalBlocker blocker(m_documentTabBar);
+        m_documentTabBar->setCurrentIndex(findDocumentTab(m_currentDocumentTabId));
+        return;
+    }
+
+    if (m_isFullscreenMode)
+    {
+        leaveFullscreenMode();
+    }
+
+    storeCurrentDocumentTab();
+    activateDocumentTab(id);
+}
+
+void PDFProgramController::onDocumentTabCloseRequested(int index)
+{
+    const quint64 id = m_documentTabBar->tabData(index).toULongLong();
+    if (id != m_currentDocumentTabId)
+    {
+        // Activate the tab first, so the user sees, which document is being closed
+        m_documentTabBar->setCurrentIndex(index);
+        if (id != m_currentDocumentTabId)
+        {
+            return;
+        }
+    }
+
+    onActionCloseTriggered();
+}
+
+void PDFProgramController::onDocumentTabDetachRequested(int index, QPoint globalPosition)
+{
+    if (isBusyReading() || !m_mainWindowInterface || m_documentTabBar->count() < 2)
+    {
+        return;
+    }
+
+    const quint64 id = m_documentTabBar->tabData(index).toULongLong();
+    const bool isCurrent = id == m_currentDocumentTabId;
+    if (isCurrent && !askForWriteUnwrittenChanges())
+    {
+        return;
+    }
+
+    PDFProgramController* targetController = m_mainWindowInterface->createWindowForDetachedDocument();
+    if (!targetController)
+    {
+        return;
+    }
+
+    DocumentTabState state;
+    if (isCurrent)
+    {
+        state = captureCurrentDocumentState();
+        closeDocument();
+    }
+    else
+    {
+        auto it = m_documentTabs.find(id);
+        if (it != m_documentTabs.end())
+        {
+            state = std::move(it->second);
+            m_documentTabs.erase(it);
+        }
+
+        QSignalBlocker blocker(m_documentTabBar);
+        m_documentTabBar->removeTab(index);
+        updateDocumentTabs();
+    }
+
+    QMainWindow* targetWindow = targetController->getMainWindow();
+    targetWindow->resize(m_mainWindow->size());
+    targetWindow->move(globalPosition - QPoint(targetWindow->width() / 4, targetWindow->style()->pixelMetric(QStyle::PM_TitleBarHeight) / 2));
+    targetWindow->show();
+    targetWindow->raise();
+    targetWindow->activateWindow();
+    targetController->addDocumentTab(std::move(state));
+}
+
+PDFProgramController::DocumentTabState PDFProgramController::captureCurrentDocumentState() const
+{
+    DocumentTabState state;
+    state.document = m_pdfDocument;
+    state.signatures = m_signatures;
+    state.fileInfo = m_fileInfo;
+
+    if (m_undoRedoManager)
+    {
+        state.undoRedoState = m_undoRedoManager->getState();
+    }
+
+    const pdf::PDFDrawWidgetProxy* proxy = m_pdfWidget->getDrawWidgetProxy();
+    std::vector<pdf::PDFInteger> pages = m_pdfWidget->getDrawWidget()->getCurrentPages();
+    state.pageIndex = !pages.empty() ? pages.front() : 0;
+    state.pageLayout = proxy->getPageLayout();
+    state.zoom = proxy->getZoom();
+    state.hasView = true;
+    return state;
+}
+
+void PDFProgramController::storeCurrentDocumentTab()
+{
+    if (m_documentTabBar && m_currentDocumentTabId && m_pdfDocument)
+    {
+        m_documentTabs[m_currentDocumentTabId] = captureCurrentDocumentState();
+    }
+}
+
+void PDFProgramController::activateDocumentTab(quint64 id)
+{
+    auto it = m_documentTabs.find(id);
+    if (it == m_documentTabs.end())
+    {
+        return;
+    }
+
+    DocumentTabState state = std::move(it->second);
+
+    // Data of the active tab are held by the controller, the file is kept
+    // only to find the tab, when the same file is being opened again.
+    it->second = DocumentTabState();
+    it->second.fileInfo = state.fileInfo;
+
+    m_currentDocumentTabId = id;
+    applyDocumentState(std::move(state), false);
+}
+
+void PDFProgramController::applyDocumentState(DocumentTabState state, bool isNewTab)
+{
+    {
+        QSignalBlocker blocker(m_documentTabBar);
+        m_documentTabBar->setCurrentIndex(findDocumentTab(m_currentDocumentTabId));
+    }
+
+    m_fileInfo = state.fileInfo;
+    updateFileWatcher();
+    m_signatures = state.signatures;
+
+    // Retain the old document during the update, some widgets hold raw pointer
+    pdf::PDFDocumentPointer oldDocument = std::move(m_pdfDocument);
+    Q_UNUSED(oldDocument);
+
+    m_pdfDocument = state.document;
+    // The undo/redo state is replaced below. A document new in this window is
+    // treated as a newly opened document (for example the sidebar is shown).
+    pdf::PDFModifiedDocument::ModificationFlags flags(pdf::PDFModifiedDocument::Reset | pdf::PDFModifiedDocument::PreserveView);
+    if (!isNewTab)
+    {
+        flags.setFlag(pdf::PDFModifiedDocument::PreserveUndoRedo);
+    }
+    pdf::PDFModifiedDocument document(m_pdfDocument, m_optionalContentActivity, flags);
+    setDocument(document, m_signatures, state.undoRedoState.isCurrentSaved);
+
+    if (m_undoRedoManager)
+    {
+        m_undoRedoManager->setState(std::move(state.undoRedoState));
+    }
+
+    if (state.hasView)
+    {
+        pdf::PDFDrawWidgetProxy* proxy = m_pdfWidget->getDrawWidgetProxy();
+        setPageLayout(state.pageLayout);
+        updatePageLayoutActions();
+        proxy->zoom(state.zoom);
+        proxy->goToPage(state.pageIndex);
+    }
+
+    updateTitle();
+    updateActionsAvailability();
+}
+
+void PDFProgramController::removeCurrentDocumentTab()
+{
+    if (!m_documentTabBar || !m_currentDocumentTabId)
+    {
+        return;
+    }
+
+    const quint64 id = m_currentDocumentTabId;
+    m_currentDocumentTabId = 0;
+    m_documentTabs.erase(id);
+
+    const int index = findDocumentTab(id);
+    if (index != -1)
+    {
+        QSignalBlocker blocker(m_documentTabBar);
+        m_documentTabBar->removeTab(index);
+    }
+
+    if (m_documentTabBar->count() > 0)
+    {
+        const int currentIndex = qMax(m_documentTabBar->currentIndex(), 0);
+        activateDocumentTab(m_documentTabBar->tabData(currentIndex).toULongLong());
+    }
+
+    updateDocumentTabs();
+}
+
+void PDFProgramController::updateDocumentTabs()
+{
+    if (!m_documentTabBar)
+    {
+        return;
+    }
+
+    const int index = findDocumentTab(m_currentDocumentTabId);
+    if (index != -1)
+    {
+        QString text = !m_fileInfo.fileName.isEmpty() ? m_fileInfo.fileName : tr("Untitled");
+        if (m_undoRedoManager && !m_undoRedoManager->isCurrentSaved())
+        {
+            text += "*";
+        }
+
+        m_documentTabBar->setTabText(index, text);
+        m_documentTabBar->setTabToolTip(index, m_fileInfo.absoluteFilePath);
+    }
+
+    m_documentTabBar->setVisible(m_documentTabBar->count() > 0);
+}
+
+quint64 PDFProgramController::createDocumentTab()
+{
+    const quint64 id = m_nextDocumentTabId++;
+    m_documentTabs[id] = DocumentTabState();
+
+    QSignalBlocker blocker(m_documentTabBar);
+    const int index = m_documentTabBar->addTab(QString());
+    m_documentTabBar->setTabData(index, QVariant::fromValue(id));
+    m_documentTabBar->setCurrentIndex(index);
+    return id;
+}
+
+int PDFProgramController::findDocumentTab(quint64 id) const
+{
+    if (m_documentTabBar && id)
+    {
+        for (int i = 0; i < m_documentTabBar->count(); ++i)
+        {
+            if (m_documentTabBar->tabData(i).toULongLong() == id)
+            {
+                return i;
+            }
+        }
+    }
+
+    return -1;
+}
+
+quint64 PDFProgramController::findDocumentTabByFile(const QString& absoluteFilePath) const
+{
+    if (m_currentDocumentTabId && m_fileInfo.absoluteFilePath == absoluteFilePath)
+    {
+        return m_currentDocumentTabId;
+    }
+
+    for (const auto& [id, state] : m_documentTabs)
+    {
+        if (id != m_currentDocumentTabId && state.fileInfo.absoluteFilePath == absoluteFilePath)
+        {
+            return id;
+        }
+    }
+
+    return 0;
+}
+
+void PDFProgramController::openNextPendingDocument()
+{
+    if (!m_pendingDocuments.isEmpty())
+    {
+        // Open the next document after the current event is processed
+        QTimer::singleShot(0, this, [this]()
+        {
+            if (!m_pendingDocuments.isEmpty() && !m_futureWatcher)
+            {
+                openDocument(m_pendingDocuments.takeFirst());
+            }
+        });
+    }
 }
 
 void PDFProgramController::updateRenderingOptionActions()
@@ -2558,6 +3032,8 @@ void PDFProgramController::updateTitle()
     {
         m_mainWindow->setWindowTitle(QApplication::applicationDisplayName());
     }
+
+    updateDocumentTabs();
 }
 
 void PDFProgramController::updatePageLayoutActions()
@@ -2918,6 +3394,17 @@ void PDFProgramController::onPageLayoutChanged()
 
 void PDFProgramController::onActionOpenTriggered()
 {
+    if (m_documentTabBar)
+    {
+        // Multiple documents can be opened at once, each in its own tab
+        const QStringList fileNames = QFileDialog::getOpenFileNames(m_mainWindow, tr("Select PDF document"), m_settings->getDirectory(), tr("PDF document (*.pdf)"));
+        for (const QString& fileName : fileNames)
+        {
+            openDocument(fileName);
+        }
+        return;
+    }
+
     QString fileName = QFileDialog::getOpenFileName(m_mainWindow, tr("Select PDF document"), m_settings->getDirectory(), tr("PDF document (*.pdf)"));
     if (!fileName.isEmpty())
     {

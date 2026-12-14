@@ -127,4 +127,22 @@ void PDFUndoRedoManager::setIsCurrentSaved(bool newIsCurrentSaved)
     m_isCurrentSaved = newIsCurrentSaved;
 }
 
+PDFUndoRedoManager::State PDFUndoRedoManager::getState() const
+{
+    State state;
+    state.undoSteps = m_undoSteps;
+    state.redoSteps = m_redoSteps;
+    state.isCurrentSaved = m_isCurrentSaved;
+    return state;
+}
+
+void PDFUndoRedoManager::setState(State state)
+{
+    m_undoSteps = std::move(state.undoSteps);
+    m_redoSteps = std::move(state.redoSteps);
+    m_isCurrentSaved = state.isCurrentSaved;
+    clampUndoRedoSteps();
+    Q_EMIT undoRedoStateChanged();
+}
+
 }   // namespace pdfviewer

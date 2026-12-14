@@ -103,6 +103,11 @@ public:
     /// Checks menu accessibility for the specified menu.
     /// \param menu The menu to be checked for accessibility.
     static void checkMenuAccessibility(QMenu* menu);
+
+private:
+    /// Color scheme requested by the user (the platform can ignore the request
+    /// of the color scheme, then the requested scheme is used anyway).
+    static Qt::ColorScheme s_requestedColorScheme;
 };
 
 } // namespace pdf

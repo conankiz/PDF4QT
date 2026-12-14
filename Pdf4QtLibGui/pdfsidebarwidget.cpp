@@ -546,6 +546,7 @@ void PDFSidebarWidget::updatePageButtonIconSize()
             pageInfo.second.button->setIconSize(iconSize);
             pageInfo.second.button->setFixedWidth(buttonWidth);
             pageInfo.second.button->setToolButtonStyle(buttonStyle);
+            pageInfo.second.button->setToolTip(showText ? QString() : pageInfo.second.button->text());
         }
     }
 }
