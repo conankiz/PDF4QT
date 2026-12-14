@@ -49,6 +49,8 @@ add_library(Pdf4QtLibGui SHARED
     pdftexttospeech.h
     pdfundoredomanager.cpp
     pdfundoredomanager.h
+    pdfdocumenttabbar.cpp
+    pdfdocumenttabbar.h
     pdfeditormainwindow.cpp
     pdfeditormainwindow.h
     pdfviewermainwindow.cpp

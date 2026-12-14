@@ -105,10 +105,11 @@ int main(int argc, char *argv[])
     pdfviewer::PDFEditorMainWindow mainWindow;
     mainWindow.show();
 
-    QStringList arguments = parser.positionalArguments();
-    if (!arguments.isEmpty())
+    // Each file is opened in its own document tab
+    const QStringList arguments = parser.positionalArguments();
+    for (const QString& fileName : arguments)
     {
-        mainWindow.getProgramController()->openDocument(arguments.front());
+        mainWindow.getProgramController()->openDocument(fileName);
     }
 
     return application.exec();
