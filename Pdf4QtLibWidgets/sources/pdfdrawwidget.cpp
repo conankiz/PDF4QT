@@ -147,6 +147,14 @@ void PDFWidget::setSmoothWheelScrolling(bool enabled)
     }
 }
 
+void PDFWidget::setWheelMode(PDFWheelMode mode)
+{
+    if (PDFDrawWidget* drawWidget = dynamic_cast<PDFDrawWidget*>(m_drawWidget))
+    {
+        drawWidget->setWheelMode(mode);
+    }
+}
+
 void PDFWidget::setWheelScrollSpeed(int horizontalPercent, int verticalPercent)
 {
     if (PDFDrawWidget* drawWidget = dynamic_cast<PDFDrawWidget*>(m_drawWidget))
@@ -286,6 +294,11 @@ PDFDrawWidget::PDFDrawWidget(PDFWidget* widget, QWidget* parent) :
 
     QObject::connect(&m_autoScrollTimer, &QTimer::timeout, this, &PDFDrawWidget::onAutoScrollTimeout);
     QObject::connect(&m_wheelScrollTimer, &QTimer::timeout, this, &PDFDrawWidget::onWheelScrollTimeout);
+}
+
+void PDFDrawWidget::setWheelMode(PDFWheelMode mode)
+{
+    m_wheelMode = mode;
 }
 
 void PDFDrawWidget::setSmoothWheelScrolling(bool enabled)
@@ -738,9 +751,33 @@ void PDFDrawWidget::wheelEvent(QWheelEvent* event)
 
     Qt::KeyboardModifiers keyboardModifiers = QApplication::keyboardModifiers();
     const bool shiftModifier = keyboardModifiers.testFlag(Qt::ShiftModifier);
+    const bool controlModifier = keyboardModifiers.testFlag(Qt::ControlModifier);
 
     PDFDrawWidgetProxy* proxy = m_widget->getDrawWidgetProxy();
-    if (keyboardModifiers.testFlag(Qt::ControlModifier))
+
+    // The plain wheel either zooms or scrolls, Ctrl + wheel performs the other action.
+    // In the block mode (single page or two pages layout) the whole pages are displayed,
+    // so the wheel zooms there in the mode ZoomInSinglePageLayout. Shift + wheel always
+    // scrolls horizontally.
+    bool wheelZooms = false;
+    switch (m_wheelMode)
+    {
+        case PDFWheelMode::Scroll:
+            wheelZooms = false;
+            break;
+
+        case PDFWheelMode::Zoom:
+            wheelZooms = true;
+            break;
+
+        case PDFWheelMode::ZoomInSinglePageLayout:
+            wheelZooms = proxy->isBlockMode();
+            break;
+    }
+
+    const bool zoomByWheel = wheelZooms ? (!controlModifier && !shiftModifier) : controlModifier;
+
+    if (zoomByWheel)
     {
         // Zoom in/Zoom out
         const int angleDeltaY = event->angleDelta().y();

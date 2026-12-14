@@ -74,6 +74,9 @@ void PDFViewerSettings::readSettings(QSettings& settings, const pdf::PDFCMSSetti
     m_settings.m_sidebarButtonIconSize = static_cast<SidebarButtonIconSize>(settings.value("sidebarButtonIconSize", int(defaultSettings.m_sidebarButtonIconSize)).toInt());
     m_settings.m_showSidebarOnDocumentOpen = settings.value("showSidebarOnDocumentOpen", defaultSettings.m_showSidebarOnDocumentOpen).toBool();
     m_settings.m_smoothWheelScrolling = settings.value("smoothWheelScrolling", defaultSettings.m_smoothWheelScrolling).toBool();
+    m_settings.m_wheelMode = static_cast<pdf::PDFWheelMode>(qBound(int(pdf::PDFWheelMode::Scroll),
+                                                                   settings.value("wheelMode", int(defaultSettings.m_wheelMode)).toInt(),
+                                                                   int(pdf::PDFWheelMode::ZoomInSinglePageLayout)));
     m_settings.m_wheelScrollHorizontalSpeedPercent = qBound(Settings::WHEEL_SCROLL_SPEED_PERCENT_MIN,
                                                             settings.value("wheelScrollHorizontalSpeedPercent", defaultSettings.m_wheelScrollHorizontalSpeedPercent).toInt(),
                                                             Settings::WHEEL_SCROLL_SPEED_PERCENT_MAX);
@@ -189,6 +192,7 @@ void PDFViewerSettings::writeSettings(QSettings& settings)
     settings.setValue("sidebarButtonIconSize", int(m_settings.m_sidebarButtonIconSize));
     settings.setValue("showSidebarOnDocumentOpen", m_settings.m_showSidebarOnDocumentOpen);
     settings.setValue("smoothWheelScrolling", m_settings.m_smoothWheelScrolling);
+    settings.setValue("wheelMode", int(m_settings.m_wheelMode));
     settings.setValue("wheelScrollHorizontalSpeedPercent", m_settings.m_wheelScrollHorizontalSpeedPercent);
     settings.setValue("wheelScrollVerticalSpeedPercent", m_settings.m_wheelScrollVerticalSpeedPercent);
     settings.endGroup();
@@ -377,6 +381,7 @@ PDFViewerSettings::Settings::Settings() :
     m_sidebarButtonIconSize(SidebarButtonIconSizeLarge),
     m_showSidebarOnDocumentOpen(true),
     m_smoothWheelScrolling(true),
+    m_wheelMode(pdf::PDFWheelMode::ZoomInSinglePageLayout),
     m_wheelScrollHorizontalSpeedPercent(WHEEL_SCROLL_SPEED_PERCENT_DEFAULT),
     m_wheelScrollVerticalSpeedPercent(WHEEL_SCROLL_SPEED_PERCENT_DEFAULT),
     m_language(pdf::PDFApplicationTranslator::E_LANGUAGE_AUTOMATIC_SELECTION)

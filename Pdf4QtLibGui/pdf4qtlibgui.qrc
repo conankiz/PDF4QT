@@ -17,6 +17,10 @@
         <file>resources/zoom-out.svg</file>
         <file>resources/security.svg</file>
         <file>resources/zoom-fit.svg</file>
+        <file>resources/page-single.svg</file>
+        <file>resources/page-side-by-side.svg</file>
+        <file>resources/page-one-full.svg</file>
+        <file>resources/page-scrolling.svg</file>
         <file>resources/zoom-fit-horizontal.svg</file>
         <file>resources/zoom-fit-vertical.svg</file>
         <file>resources/synchronize.svg</file>

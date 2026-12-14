@@ -30,6 +30,7 @@
 #include "pdfexecutionpolicy.h"
 #include "pdfform.h"
 #include "pdfapplicationtranslator.h"
+#include "pdfdrawwidget.h"
 #include "pdfutils.h"
 
 #include <QObject>
@@ -149,6 +150,7 @@ public:
 
         // UI scrolling settings
         bool m_smoothWheelScrolling;
+        pdf::PDFWheelMode m_wheelMode;
         int m_wheelScrollHorizontalSpeedPercent;
         int m_wheelScrollVerticalSpeedPercent;
 

@@ -208,6 +208,10 @@ PDFViewerSettingsDialog::PDFViewerSettingsDialog(const PDFViewerSettings::Settin
     ui->sidebarButtonIconSizeComboBox->addItem(tr("Medium"), static_cast<int>(PDFViewerSettings::SidebarButtonIconSizeMedium));
     ui->sidebarButtonIconSizeComboBox->addItem(tr("Large"), static_cast<int>(PDFViewerSettings::SidebarButtonIconSizeLarge));
     ui->sidebarButtonIconSizeComboBox->addItem(tr("Very Large"), static_cast<int>(PDFViewerSettings::SidebarButtonIconSizeVeryLarge));
+
+    ui->wheelModeComboBox->addItem(tr("Zoom in One Full Page, scroll in Scrolling Pages"), static_cast<int>(pdf::PDFWheelMode::ZoomInSinglePageLayout));
+    ui->wheelModeComboBox->addItem(tr("Always zoom (Ctrl + wheel scrolls)"), static_cast<int>(pdf::PDFWheelMode::Zoom));
+    ui->wheelModeComboBox->addItem(tr("Always scroll (Ctrl + wheel zooms)"), static_cast<int>(pdf::PDFWheelMode::Scroll));
     ui->horizontalMouseWheelScrollSpeedEdit->setRange(PDFViewerSettings::Settings::WHEEL_SCROLL_SPEED_PERCENT_MIN, PDFViewerSettings::Settings::WHEEL_SCROLL_SPEED_PERCENT_MAX);
     ui->verticalMouseWheelScrollSpeedEdit->setRange(PDFViewerSettings::Settings::WHEEL_SCROLL_SPEED_PERCENT_MIN, PDFViewerSettings::Settings::WHEEL_SCROLL_SPEED_PERCENT_MAX);
 
@@ -412,6 +416,7 @@ void PDFViewerSettingsDialog::loadData()
     ui->sidebarButtonIconSizeComboBox->setCurrentIndex(ui->sidebarButtonIconSizeComboBox->findData(static_cast<int>(m_settings.m_sidebarButtonIconSize)));
     ui->showSidebarOnDocumentOpenCheckBox->setChecked(m_settings.m_showSidebarOnDocumentOpen);
     ui->smoothMiddleMouseScrollingCheckBox->setChecked(m_settings.m_smoothWheelScrolling);
+    ui->wheelModeComboBox->setCurrentIndex(ui->wheelModeComboBox->findData(static_cast<int>(m_settings.m_wheelMode)));
     ui->horizontalMouseWheelScrollSpeedEdit->setValue(m_settings.m_wheelScrollHorizontalSpeedPercent);
     ui->verticalMouseWheelScrollSpeedEdit->setValue(m_settings.m_wheelScrollVerticalSpeedPercent);
     ui->languageCombo->setCurrentIndex(ui->languageCombo->findData(static_cast<int>(m_settings.m_language)));
@@ -795,6 +800,10 @@ void PDFViewerSettingsDialog::saveData()
     else if (sender == ui->smoothMiddleMouseScrollingCheckBox)
     {
         m_settings.m_smoothWheelScrolling = ui->smoothMiddleMouseScrollingCheckBox->isChecked();
+    }
+    else if (sender == ui->wheelModeComboBox)
+    {
+        m_settings.m_wheelMode = static_cast<pdf::PDFWheelMode>(ui->wheelModeComboBox->currentData().toInt());
     }
     else if (sender == ui->horizontalMouseWheelScrollSpeedEdit)
     {

@@ -60,6 +60,15 @@ public:
     virtual bool doEvent(QEvent* event) = 0;
 };
 
+/// Action of the plain mouse wheel in the page view
+enum class PDFWheelMode
+{
+    Scroll,                 ///< Wheel scrolls, Ctrl + wheel zooms
+    Zoom,                   ///< Wheel zooms around the cursor, Ctrl + wheel scrolls (as in CAD applications)
+    ZoomInSinglePageLayout  ///< Wheel zooms in the page layouts showing whole pages (single page, two pages),
+                            ///< and scrolls in the continuous (scrolling) layouts
+};
+
 class PDF4QTLIBWIDGETSSHARED_EXPORT PDFWidget : public QWidget
 {
     Q_OBJECT
@@ -99,6 +108,11 @@ public:
     /// When enabled, wheel deltas are applied gradually over time.
     /// \param enabled True to enable smooth wheel scrolling, false for immediate scrolling
     void setSmoothWheelScrolling(bool enabled);
+
+    /// Sets the action of the plain mouse wheel. Ctrl + wheel always performs
+    /// the other action (zoom or scroll), Shift + wheel scrolls horizontally.
+    /// \param mode Wheel mode
+    void setWheelMode(PDFWheelMode mode);
 
     /// Sets mouse wheel scrolling speed multipliers in percent.
     /// The value 100 means default speed, values above 100 increase speed,
@@ -171,6 +185,11 @@ public:
     /// \param enabled True to enable smooth wheel scrolling, false for immediate scrolling
     void setSmoothWheelScrolling(bool enabled);
 
+    /// Sets the action of the plain mouse wheel. Ctrl + wheel always performs
+    /// the other action (zoom or scroll), Shift + wheel scrolls horizontally.
+    /// \param mode Wheel mode
+    void setWheelMode(PDFWheelMode mode);
+
     /// Sets mouse wheel scrolling speed multipliers in percent.
     /// The value 100 means default speed, values above 100 increase speed,
     /// and values below 100 decrease speed.
@@ -233,6 +252,7 @@ private:
     QPointF m_wheelScrollPendingOffset;
     QImage m_blend2DframeBuffer;
     bool m_smoothWheelScrolling = true;
+    PDFWheelMode m_wheelMode = PDFWheelMode::Scroll;
     PDFReal m_horizontalWheelScrollSpeed = 1.0;
     PDFReal m_verticalWheelScrollSpeed = 1.0;
 };
