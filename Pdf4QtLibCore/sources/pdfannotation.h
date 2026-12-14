@@ -175,7 +175,7 @@ private:
 using AnnotationBorderStyle = PDFAnnotationBorder::Style;
 
 /// Annotation border effect
-class PDFAnnotationBorderEffect
+class PDF4QTLIBCORESHARED_EXPORT PDFAnnotationBorderEffect
 {
 public:
     explicit inline PDFAnnotationBorderEffect() = default;
@@ -899,7 +899,7 @@ private:
 
 /// Free text annotation displays text directly on the page. Free text doesn't have
 /// open/close state, text is always visible.
-class PDFFreeTextAnnotation : public PDFMarkupAnnotation
+class PDF4QTLIBCORESHARED_EXPORT PDFFreeTextAnnotation : public PDFMarkupAnnotation
 {
 public:
     inline explicit PDFFreeTextAnnotation() = default;
