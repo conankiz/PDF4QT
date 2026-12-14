@@ -535,6 +535,20 @@ PDFViewerPreferences PDFViewerPreferences::parse(const PDFObject& catalogDiction
     return result;
 }
 
+QString PDFCatalog::getPageLabel(PDFInteger pageIndex) const
+{
+    // Labels are sorted by the page index, find the last label starting at the page or before it
+    auto it = std::upper_bound(m_pageLabels.cbegin(), m_pageLabels.cend(), pageIndex, [](PDFInteger index, const PDFPageLabel& label) { return index < label.getPageIndex(); });
+    if (it == m_pageLabels.cbegin())
+    {
+        return QString();
+    }
+
+    const PDFPageLabel& label = *std::prev(it);
+    const PDFInteger number = label.getPageStartNumber() + (pageIndex - label.getPageIndex());
+    return label.getPrefix() + PDFPageLabel::formatPageNumber(label.getNumberingStyle(), number);
+}
+
 PDFPageLabel PDFPageLabel::parse(PDFInteger pageIndex, const PDFObjectStorage* storage, const PDFObject& object)
 {
     const PDFObject& dereferencedObject = storage->getObject(object);

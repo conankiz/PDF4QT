@@ -23,6 +23,8 @@
 #ifndef PDFRECENTFILEMANAGER_H
 #define PDFRECENTFILEMANAGER_H
 
+#include "pdfviewerglobal.h"
+
 #include <QObject>
 #include <QAction>
 
@@ -32,7 +34,7 @@ namespace pdfviewer
 {
 
 /// Recent file manager, manages list of recent files.
-class PDFRecentFileManager : public QObject
+class PDF4QTLIBGUILIBSHARED_EXPORT PDFRecentFileManager : public QObject
 {
     Q_OBJECT
 
@@ -77,6 +79,9 @@ public:
 
 signals:
     void fileOpenRequest(QString fileName);
+
+    /// Emitted, when the list of recent files has been changed
+    void recentFilesChanged();
 
 private:
     /// Updates recent files actions / recent file list

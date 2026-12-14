@@ -1134,7 +1134,11 @@ QVariant PDFThumbnailsItemModel::data(const QModelIndex& index, int role) const
     switch (role)
     {
         case Qt::DisplayRole:
-            return QString::number(pageIndex + 1);
+        {
+            // Page label (for example a drawing number) is shown, when the document defines it
+            const QString pageLabel = m_document->getCatalog()->getPageLabel(pageIndex);
+            return !pageLabel.isEmpty() ? pageLabel : QString::number(pageIndex + 1);
+        }
 
         case Qt::DecorationRole:
         {

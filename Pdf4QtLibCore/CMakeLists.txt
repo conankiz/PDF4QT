@@ -51,6 +51,8 @@ add_library(Pdf4QtLibCore SHARED
     sources/pdfdocumentsigner.h
     sources/pdfpagegeometry.cpp
     sources/pdfpagegeometry.h
+    sources/pdfpageoperations.cpp
+    sources/pdfpageoperations.h
     sources/pdfdocumenttextflow.cpp
     sources/pdfdocumenttextflow.h
     sources/pdfdocumenttextfloweditormodel.cpp

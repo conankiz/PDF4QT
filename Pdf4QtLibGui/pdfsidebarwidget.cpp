@@ -39,8 +39,18 @@
 #include "pdfwidgetutils.h"
 #include "pdfbookmarkui.h"
 #include "pdfwidgetannotation.h"
+#include "pdfrecentfilemanager.h"
+#include "pdfpageoperations.h"
+#include "pdfdocumentreader.h"
+#include "pdfdocumentwriter.h"
 
 #include <QMenu>
+#include <QLabel>
+#include <QListWidget>
+#include <QInputDialog>
+#include <QSettings>
+#include <QCoreApplication>
+#include <QMetaEnum>
 #include <QAction>
 #include <QFileDialog>
 #include <QStandardPaths>
@@ -94,6 +104,13 @@ PDFSidebarWidget::PDFSidebarWidget(pdf::PDFDrawWidgetProxy* proxy,
     m_attachmentsTreeModel(nullptr)
 {
     ui->setupUi(this);
+    m_editable = editableOutline;
+
+    // File Access is the first page and Thumbnails the second one
+    createFileAccessPage();
+    ui->verticalLayout->removeWidget(ui->thumbnailsButton);
+    ui->verticalLayout->insertWidget(0, ui->thumbnailsButton);
+    ui->verticalLayout->insertWidget(0, m_fileAccessButton);
 
     // Outline
     QIcon outlineIcon(":/resources/outline.svg");
@@ -142,6 +159,10 @@ PDFSidebarWidget::PDFSidebarWidget(pdf::PDFDrawWidgetProxy* proxy,
     ui->thumbnailsListView->setModel(m_thumbnailsModel);
     connect(ui->thumbnailsSizeSlider, &QSlider::valueChanged, this, &PDFSidebarWidget::onThumbnailsSizeChanged);
     connect(ui->thumbnailsListView, &QListView::clicked, this, &PDFSidebarWidget::onThumbnailClicked);
+    ui->thumbnailsListView->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    ui->thumbnailsListView->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(ui->thumbnailsListView, &QListView::customContextMenuRequested, this, &PDFSidebarWidget::onThumbnailsContextMenuRequested);
+    createThumbnailActions();
     onThumbnailsSizeChanged(ui->thumbnailsSizeSlider->value());
 
     // Optional content
@@ -188,6 +209,7 @@ PDFSidebarWidget::PDFSidebarWidget(pdf::PDFDrawWidgetProxy* proxy,
     connect(ui->notesTreeView, &QTreeView::customContextMenuRequested, this, &PDFSidebarWidget::onNotesTreeViewContextMenuRequested);
 
     m_pageInfo[Invalid] = { nullptr, ui->emptyPage };
+    m_pageInfo[FileAccess] = { m_fileAccessButton, m_fileAccessPage };
     m_pageInfo[OptionalContent] = { ui->optionalContentButton, ui->optionalContentPage };
     m_pageInfo[Outline] = { ui->outlineButton, ui->outlinePage };
     m_pageInfo[Thumbnails] = { ui->thumbnailsButton, ui->thumbnailsPage };
@@ -225,6 +247,18 @@ PDFSidebarWidget::PDFSidebarWidget(pdf::PDFDrawWidgetProxy* proxy,
         }
     }
 
+    // Restore the page chosen by the user last time
+    {
+        QSettings settings(QSettings::IniFormat, QSettings::UserScope, QCoreApplication::organizationName(), QCoreApplication::applicationName());
+        const QByteArray pageName = settings.value("Sidebar/SelectedPage", QString()).toString().toLatin1();
+        bool ok = false;
+        const int page = QMetaEnum::fromType<Page>().keyToValue(pageName.constData(), &ok);
+        if (ok && page >= _BEGIN && page < _END)
+        {
+            m_userSelectedPage = static_cast<Page>(page);
+        }
+    }
+
     selectPage(Invalid);
     updateButtons();
     updatePageButtonIconSize();
@@ -248,6 +282,7 @@ void PDFSidebarWidget::setDocument(const pdf::PDFModifiedDocument& document, con
 
     // Thumbnails
     m_thumbnailsModel->setDocument(document);
+    updateThumbnailActions();
 
     // Update optional content
     m_optionalContentTreeModel->setDocument(document);
@@ -310,9 +345,16 @@ void PDFSidebarWidget::setDocument(const pdf::PDFModifiedDocument& document, con
         }
     }
 
-    if (!document.hasReset() && preferred == Invalid && m_currentPage != Invalid && !isEmpty(m_currentPage))
+    if (!document.hasReset() && m_currentPage != Invalid && !isEmpty(m_currentPage))
     {
+        // Document has been only changed, keep the page, which is shown
         preferred = m_currentPage;
+    }
+    else if (m_userSelectedPage != Invalid && !isEmpty(m_userSelectedPage))
+    {
+        // Page chosen by the user wins over the page preferred by the document,
+        // so the sidebar doesn't jump, when another document is opened.
+        preferred = m_userSelectedPage;
     }
 
     // Update GUI
@@ -345,6 +387,9 @@ bool PDFSidebarWidget::isEmpty(Page page) const
     {
         case Invalid:
             return true;
+
+        case FileAccess:
+            return !m_recentFileManager || m_recentFileManager->getRecentFiles().isEmpty();
 
         case Outline:
             return m_outlineTreeModel->isEmpty() && (!m_document || !m_outlineTreeModel->isEditable());
@@ -936,6 +981,11 @@ void PDFSidebarWidget::onPageButtonClicked()
         {
             Q_ASSERT(!isEmpty(pageInfo.first));
             selectPage(pageInfo.first);
+
+            // Page chosen by the user is kept for the next documents
+            m_userSelectedPage = pageInfo.first;
+            QSettings settings(QSettings::IniFormat, QSettings::UserScope, QCoreApplication::organizationName(), QCoreApplication::applicationName());
+            settings.setValue("Sidebar/SelectedPage", QString::fromLatin1(QMetaEnum::fromType<Page>().valueToKey(pageInfo.first)));
             break;
         }
     }
@@ -2008,6 +2058,671 @@ void PDFSidebarWidget::onNotesItemClicked(const QModelIndex& index)
             m_proxy->goToPage(pageIndex);
         }
     }
+}
+
+void PDFSidebarWidget::createFileAccessPage()
+{
+    m_fileAccessButton = new QToolButton(ui->scrollAreaWidgetContents);
+    m_fileAccessButton->setObjectName("fileAccessButton");
+    m_fileAccessButton->setMinimumSize(ui->thumbnailsButton->minimumSize());
+    m_fileAccessButton->setText(tr("File Access"));
+    m_fileAccessButton->setIcon(QIcon(":/resources/sidebar-file-access.svg"));
+    m_fileAccessButton->setIconSize(ui->thumbnailsButton->iconSize());
+    m_fileAccessButton->setCheckable(true);
+    m_fileAccessButton->setToolButtonStyle(ui->thumbnailsButton->toolButtonStyle());
+    m_fileAccessButton->setAutoRaise(ui->thumbnailsButton->autoRaise());
+    m_fileAccessButton->setProperty("flat", ui->thumbnailsButton->property("flat"));
+
+    m_fileAccessPage = new QWidget(ui->stackedWidget);
+    m_fileAccessPage->setObjectName("fileAccessPage");
+    QVBoxLayout* layout = new QVBoxLayout(m_fileAccessPage);
+    layout->setContentsMargins(0, 0, 0, 0);
+
+    QLabel* recentsLabel = new QLabel(tr("Recents"), m_fileAccessPage);
+    QFont font = recentsLabel->font();
+    font.setBold(true);
+    recentsLabel->setFont(font);
+    recentsLabel->setContentsMargins(4, 4, 4, 4);
+    layout->addWidget(recentsLabel);
+
+    m_recentFilesListWidget = new QListWidget(m_fileAccessPage);
+    m_recentFilesListWidget->setObjectName("recentFilesListWidget");
+    m_recentFilesListWidget->setIconSize(QSize(24, 24));
+    m_recentFilesListWidget->setWordWrap(false);
+    m_recentFilesListWidget->setTextElideMode(Qt::ElideMiddle);
+    m_recentFilesListWidget->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_recentFilesListWidget->setUniformItemSizes(true);
+    layout->addWidget(m_recentFilesListWidget);
+    connect(m_recentFilesListWidget, &QListWidget::itemClicked, this, &PDFSidebarWidget::onRecentFileActivated);
+    connect(m_recentFilesListWidget, &QListWidget::itemActivated, this, &PDFSidebarWidget::onRecentFileActivated);
+
+    ui->stackedWidget->addWidget(m_fileAccessPage);
+}
+
+void PDFSidebarWidget::setRecentFileManager(PDFRecentFileManager* recentFileManager)
+{
+    if (m_recentFileManager == recentFileManager)
+    {
+        return;
+    }
+
+    if (m_recentFileManager)
+    {
+        disconnect(m_recentFileManager, nullptr, this, nullptr);
+    }
+
+    m_recentFileManager = recentFileManager;
+
+    if (m_recentFileManager)
+    {
+        connect(m_recentFileManager, &PDFRecentFileManager::recentFilesChanged, this, &PDFSidebarWidget::updateRecentFiles);
+    }
+
+    updateRecentFiles();
+}
+
+void PDFSidebarWidget::updateRecentFiles()
+{
+    m_recentFilesListWidget->clear();
+
+    if (m_recentFileManager)
+    {
+        const QIcon fileIcon = style()->standardIcon(QStyle::SP_FileIcon);
+        for (const QString& fileName : m_recentFileManager->getRecentFiles())
+        {
+            QFileInfo fileInfo(fileName);
+            QListWidgetItem* item = new QListWidgetItem(fileIcon, QString("%1\n%2").arg(fileInfo.fileName(), QDir::toNativeSeparators(fileInfo.absolutePath())), m_recentFilesListWidget);
+            item->setData(Qt::UserRole, fileName);
+
+            if (fileInfo.exists())
+            {
+                item->setToolTip(QDir::toNativeSeparators(fileName));
+            }
+            else
+            {
+                item->setToolTip(tr("%1 (file not found)").arg(QDir::toNativeSeparators(fileName)));
+                item->setForeground(palette().brush(QPalette::Disabled, QPalette::Text));
+            }
+        }
+    }
+
+    updateButtons();
+
+    if (m_currentPage == FileAccess && isEmpty(FileAccess))
+    {
+        updateGUI(Invalid);
+    }
+    else if (m_currentPage == Invalid && !isEmpty())
+    {
+        updateGUI(m_userSelectedPage);
+    }
+}
+
+void PDFSidebarWidget::onRecentFileActivated(QListWidgetItem* item)
+{
+    if (item)
+    {
+        const QString fileName = item->data(Qt::UserRole).toString();
+        if (!fileName.isEmpty())
+        {
+            Q_EMIT fileOpenRequested(fileName);
+        }
+    }
+}
+
+void PDFSidebarWidget::createThumbnailActions()
+{
+    auto createAction = [this](const QString& objectName, const QString& text, const QKeySequence& shortcut, bool editing, auto slot)
+    {
+        QAction* action = new QAction(text, this);
+        action->setObjectName(objectName);
+        action->setProperty(OUTLINE_ACTION_CATEGORY_PROPERTY, tr("Pages"));
+        action->setShortcut(shortcut);
+        action->setShortcutContext(Qt::WindowShortcut);
+        action->setProperty("pdf4qtPageEditing", editing);
+        connect(action, &QAction::triggered, this, slot);
+        m_thumbnailActions.push_back(action);
+        return action;
+    };
+
+    m_thumbnailActionCut = createAction("actionPagesCut", tr("Cut Pages"), QKeySequence(), true, &PDFSidebarWidget::onThumbnailActionCutPages);
+    m_thumbnailActionCopy = createAction("actionPagesCopy", tr("Copy Pages"), QKeySequence(), false, &PDFSidebarWidget::onThumbnailActionCopyPages);
+    m_thumbnailActionPaste = createAction("actionPagesPaste", tr("Paste Pages"), QKeySequence(), true, &PDFSidebarWidget::onThumbnailActionPastePages);
+    m_thumbnailActionInsertBlank = createAction("actionPagesInsertBlank", tr("Insert Blank Page..."), QKeySequence("Ctrl+Shift+N"), true, &PDFSidebarWidget::onThumbnailActionInsertBlankPages);
+    m_thumbnailActionInsertPages = createAction("actionPagesInsert", tr("Insert Pages..."), QKeySequence("Ctrl+Shift+I"), true, &PDFSidebarWidget::onThumbnailActionInsertPages);
+    m_thumbnailActionExtract = createAction("actionPagesExtract", tr("Extract Pages..."), QKeySequence("Ctrl+Shift+X"), false, &PDFSidebarWidget::onThumbnailActionExtractPages);
+    m_thumbnailActionReplace = createAction("actionPagesReplace", tr("Replace Pages..."), QKeySequence("Ctrl+Shift+Y"), true, &PDFSidebarWidget::onThumbnailActionReplacePages);
+    m_thumbnailActionDelete = createAction("actionPagesDelete", tr("Delete Pages"), QKeySequence("Ctrl+Shift+D"), true, &PDFSidebarWidget::onThumbnailActionDeletePages);
+    m_thumbnailActionRotateClockwise = createAction("actionPagesRotateClockwise", tr("Rotate 90° Clockwise"), QKeySequence(), true, [this]() { rotateSelectedPages(90); });
+    m_thumbnailActionRotateCounterclockwise = createAction("actionPagesRotateCounterclockwise", tr("Rotate 90° Counterclockwise"), QKeySequence(), true, [this]() { rotateSelectedPages(-90); });
+    m_thumbnailActionRotate180 = createAction("actionPagesRotate180", tr("Rotate 180°"), QKeySequence(), true, [this]() { rotateSelectedPages(180); });
+    m_thumbnailActionRenameLabel = createAction("actionPagesRenameLabel", tr("Rename Page Label..."), QKeySequence(), true, &PDFSidebarWidget::onThumbnailActionRenamePageLabel);
+    m_thumbnailActionResetLabels = createAction("actionPagesResetLabels", tr("Reset All Page Labels"), QKeySequence(), true, &PDFSidebarWidget::onThumbnailActionResetPageLabels);
+
+    updateThumbnailActions();
+}
+
+void PDFSidebarWidget::updateThumbnailActions()
+{
+    const bool hasPages = m_document && m_document->getCatalog()->getPageCount() > 0;
+
+    for (QAction* action : m_thumbnailActions)
+    {
+        const bool editing = action->property("pdf4qtPageEditing").toBool();
+        action->setEnabled(hasPages && (!editing || m_editable));
+        action->setVisible(!editing || m_editable);
+    }
+
+    m_thumbnailActionPaste->setEnabled(hasPages && m_editable && m_pageClipboardDocument && !m_pageClipboardPages.empty());
+    m_thumbnailActionResetLabels->setEnabled(hasPages && m_editable && m_document->getCatalog()->getPageLabel(0) != QString() );
+}
+
+void PDFSidebarWidget::setThumbnailAdditionalActions(std::vector<QAction*> actions)
+{
+    m_thumbnailAdditionalActions = std::move(actions);
+}
+
+std::vector<pdf::PDFInteger> PDFSidebarWidget::getSelectedPages() const
+{
+    std::vector<pdf::PDFInteger> pages;
+
+    if (!m_document)
+    {
+        return pages;
+    }
+
+    if (QItemSelectionModel* selectionModel = ui->thumbnailsListView->selectionModel())
+    {
+        for (const QModelIndex& index : selectionModel->selectedIndexes())
+        {
+            pages.push_back(m_thumbnailsModel->getPageIndex(index));
+        }
+    }
+
+    if (pages.empty() && m_proxy->getWidget())
+    {
+        std::vector<pdf::PDFInteger> currentPages = m_proxy->getWidget()->getDrawWidget()->getCurrentPages();
+        if (!currentPages.empty())
+        {
+            pages.push_back(currentPages.front());
+        }
+    }
+
+    const pdf::PDFInteger pageCount = pdf::PDFInteger(m_document->getCatalog()->getPageCount());
+    pages.erase(std::remove_if(pages.begin(), pages.end(), [pageCount](pdf::PDFInteger page) { return page < 0 || page >= pageCount; }), pages.end());
+    std::sort(pages.begin(), pages.end());
+    pages.erase(std::unique(pages.begin(), pages.end()), pages.end());
+    return pages;
+}
+
+void PDFSidebarWidget::setSelectedPages(const std::vector<pdf::PDFInteger>& pages)
+{
+    QItemSelectionModel* selectionModel = ui->thumbnailsListView->selectionModel();
+    if (!selectionModel)
+    {
+        return;
+    }
+
+    QItemSelection selection;
+    for (pdf::PDFInteger page : pages)
+    {
+        QModelIndex index = m_thumbnailsModel->index(int(page), 0, QModelIndex());
+        if (index.isValid())
+        {
+            selection.select(index, index);
+        }
+    }
+
+    if (!selection.isEmpty())
+    {
+        const QModelIndex firstIndex = selection.indexes().front();
+        selectionModel->setCurrentIndex(firstIndex, QItemSelectionModel::NoUpdate);
+        selectionModel->select(selection, QItemSelectionModel::ClearAndSelect);
+        ui->thumbnailsListView->scrollTo(firstIndex, QListView::EnsureVisible);
+    }
+}
+
+void PDFSidebarWidget::onThumbnailsContextMenuRequested(const QPoint& pos)
+{
+    if (!m_document)
+    {
+        return;
+    }
+
+    // Right click on a thumbnail outside of the selection selects the thumbnail
+    QModelIndex index = ui->thumbnailsListView->indexAt(pos);
+    if (index.isValid() && !ui->thumbnailsListView->selectionModel()->isSelected(index))
+    {
+        ui->thumbnailsListView->selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
+    }
+
+    updateThumbnailActions();
+
+    QMenu menu(this);
+    auto addAdditionalAction = [&menu](QAction* action)
+    {
+        if (action)
+        {
+            menu.addAction(action);
+        }
+    };
+
+    // Application actions are given in the order of the menu: page setup first,
+    // then the actions numbering, exporting and printing the pages.
+    if (!m_thumbnailAdditionalActions.empty())
+    {
+        addAdditionalAction(m_thumbnailAdditionalActions.front());
+        menu.addSeparator();
+    }
+
+    if (m_editable)
+    {
+        menu.addAction(m_thumbnailActionCut);
+    }
+    menu.addAction(m_thumbnailActionCopy);
+    if (m_editable)
+    {
+        menu.addAction(m_thumbnailActionPaste);
+    }
+    menu.addSeparator();
+
+    if (m_editable)
+    {
+        menu.addAction(m_thumbnailActionInsertBlank);
+        menu.addAction(m_thumbnailActionInsertPages);
+    }
+    menu.addAction(m_thumbnailActionExtract);
+    if (m_editable)
+    {
+        menu.addAction(m_thumbnailActionReplace);
+        menu.addAction(m_thumbnailActionDelete);
+
+        QMenu* rotateMenu = menu.addMenu(tr("Rotate Pages"));
+        rotateMenu->addAction(m_thumbnailActionRotateClockwise);
+        rotateMenu->addAction(m_thumbnailActionRotateCounterclockwise);
+        rotateMenu->addAction(m_thumbnailActionRotate180);
+    }
+    menu.addSeparator();
+
+    for (size_t i = 1; i < m_thumbnailAdditionalActions.size(); ++i)
+    {
+        QAction* action = m_thumbnailAdditionalActions[i];
+        if (!action)
+        {
+            menu.addSeparator();
+            continue;
+        }
+
+        addAdditionalAction(action);
+
+        // Page labels follow the numbering of the pages
+        if (i == 1 && m_editable)
+        {
+            menu.addAction(m_thumbnailActionRenameLabel);
+            menu.addAction(m_thumbnailActionResetLabels);
+            menu.addSeparator();
+        }
+    }
+
+    menu.exec(ui->thumbnailsListView->viewport()->mapToGlobal(pos));
+}
+
+void PDFSidebarWidget::finishPageOperation(const pdf::PDFOperationResult& result, pdf::PDFDocument&& document, std::vector<pdf::PDFInteger> selectedPages)
+{
+    if (!result)
+    {
+        QMessageBox::critical(this, tr("Error"), result.getErrorMessage());
+        return;
+    }
+
+    pdf::PDFDocumentPointer pointer(new pdf::PDFDocument(std::move(document)));
+    pdf::PDFModifiedDocument::ModificationFlags flags(pdf::PDFModifiedDocument::Reset | pdf::PDFModifiedDocument::PreserveUndoRedo);
+    if (pointer->getCatalog()->getPageCount() == m_document->getCatalog()->getPageCount())
+    {
+        flags.setFlag(pdf::PDFModifiedDocument::PreserveView);
+    }
+
+    Q_EMIT documentModified(pdf::PDFModifiedDocument(std::move(pointer), m_optionalContentActivity, flags));
+
+    setSelectedPages(selectedPages);
+    if (!selectedPages.empty())
+    {
+        m_proxy->goToPage(selectedPages.front());
+    }
+}
+
+bool PDFSidebarWidget::chooseSourcePages(const QString& title, QSharedPointer<pdf::PDFDocument>& sourceDocument, std::vector<pdf::PDFInteger>& sourcePages)
+{
+    const QString fileName = QFileDialog::getOpenFileName(this, title, QString(), tr("Portable Document (*.pdf);;All files (*.*)"));
+    if (fileName.isEmpty())
+    {
+        return false;
+    }
+
+    auto queryPassword = [this](bool* ok)
+    {
+        return QInputDialog::getText(this, tr("Encrypted document"), tr("Enter password to access document content"), QLineEdit::Password, QString(), ok);
+    };
+
+    pdf::PDFDocumentReader reader(nullptr, queryPassword, true, false);
+    pdf::PDFDocument document = reader.readFromFile(fileName);
+    if (reader.getReadingResult() != pdf::PDFDocumentReader::Result::OK)
+    {
+        if (reader.getReadingResult() == pdf::PDFDocumentReader::Result::Failed)
+        {
+            QMessageBox::critical(this, tr("Error"), tr("Document '%1' can't be opened. %2").arg(QDir::toNativeSeparators(fileName), reader.getErrorMessage()));
+        }
+        return false;
+    }
+
+    const pdf::PDFInteger pageCount = pdf::PDFInteger(document.getCatalog()->getPageCount());
+    if (pageCount == 0)
+    {
+        QMessageBox::critical(this, tr("Error"), tr("Document '%1' has no pages.").arg(QDir::toNativeSeparators(fileName)));
+        return false;
+    }
+
+    QString pageRange = pageCount > 1 ? QString("1-%1").arg(pageCount) : QString("1");
+    while (true)
+    {
+        bool ok = false;
+        pageRange = QInputDialog::getText(this, title, tr("Pages of '%1' (1-%2, for example 1,3,5-7):").arg(QFileInfo(fileName).fileName()).arg(pageCount), QLineEdit::Normal, pageRange, &ok);
+        if (!ok)
+        {
+            return false;
+        }
+
+        QString errorMessage;
+        pdf::PDFClosedIntervalSet pageSet = pdf::PDFClosedIntervalSet::parse(1, pageCount, pageRange, &errorMessage);
+        if (pageSet.isEmpty())
+        {
+            QMessageBox::critical(this, tr("Error"), errorMessage.isEmpty() ? tr("Invalid page range.") : errorMessage);
+            continue;
+        }
+
+        sourcePages.clear();
+        for (pdf::PDFInteger page : pageSet.unfold())
+        {
+            sourcePages.push_back(page - 1);
+        }
+        break;
+    }
+
+    sourceDocument.reset(new pdf::PDFDocument(std::move(document)));
+    return true;
+}
+
+void PDFSidebarWidget::onThumbnailActionCutPages()
+{
+    std::vector<pdf::PDFInteger> pages = getSelectedPages();
+    if (!m_document || !m_editable || pages.empty())
+    {
+        return;
+    }
+
+    pdf::PDFDocument result;
+    pdf::PDFOperationResult operationResult = pdf::PDFPageOperations::removePages(m_document, pages, &result);
+    if (operationResult)
+    {
+        m_pageClipboardDocument.reset(new pdf::PDFDocument(*m_document));
+        m_pageClipboardPages = pages;
+    }
+
+    const pdf::PDFInteger remainingPageCount = pdf::PDFInteger(m_document->getCatalog()->getPageCount()) - pdf::PDFInteger(pages.size());
+    const pdf::PDFInteger selectedPage = qBound(pdf::PDFInteger(0), pages.front(), qMax(remainingPageCount - 1, pdf::PDFInteger(0)));
+    finishPageOperation(operationResult, std::move(result), { selectedPage });
+}
+
+void PDFSidebarWidget::onThumbnailActionCopyPages()
+{
+    std::vector<pdf::PDFInteger> pages = getSelectedPages();
+    if (!m_document || pages.empty())
+    {
+        return;
+    }
+
+    m_pageClipboardDocument.reset(new pdf::PDFDocument(*m_document));
+    m_pageClipboardPages = pages;
+    updateThumbnailActions();
+}
+
+void PDFSidebarWidget::onThumbnailActionPastePages()
+{
+    if (!m_document || !m_editable || !m_pageClipboardDocument || m_pageClipboardPages.empty())
+    {
+        return;
+    }
+
+    // Pages are pasted after the last selected page
+    std::vector<pdf::PDFInteger> pages = getSelectedPages();
+    const pdf::PDFInteger position = pages.empty() ? pdf::PDFInteger(m_document->getCatalog()->getPageCount()) : pages.back() + 1;
+
+    pdf::PDFDocument result;
+    pdf::PDFOperationResult operationResult = pdf::PDFPageOperations::insertPages(m_document, position, m_pageClipboardDocument.data(), m_pageClipboardPages, &result);
+
+    std::vector<pdf::PDFInteger> insertedPages;
+    for (size_t i = 0; i < m_pageClipboardPages.size(); ++i)
+    {
+        insertedPages.push_back(position + pdf::PDFInteger(i));
+    }
+    finishPageOperation(operationResult, std::move(result), std::move(insertedPages));
+}
+
+void PDFSidebarWidget::onThumbnailActionInsertBlankPages()
+{
+    std::vector<pdf::PDFInteger> pages = getSelectedPages();
+    if (!m_document || !m_editable || pages.empty())
+    {
+        return;
+    }
+
+    const pdf::PDFInteger referencePage = pages.back();
+    bool ok = false;
+    const int count = QInputDialog::getInt(this, tr("Insert Blank Page"), tr("Number of blank pages inserted after page %1:").arg(pdf::PDFPageOperations::getPageLabelOrNumber(m_document, referencePage)), 1, 1, 1000, 1, &ok);
+    if (!ok)
+    {
+        return;
+    }
+
+    // Blank pages have the size of the page, after which they are inserted
+    const pdf::PDFPage* page = m_document->getCatalog()->getPage(referencePage);
+    const QSizeF pageSizeMM = page->getRotatedMediaBoxMM().size();
+
+    pdf::PDFDocument result;
+    const pdf::PDFInteger position = referencePage + 1;
+    pdf::PDFOperationResult operationResult = pdf::PDFPageOperations::insertBlankPages(m_document, position, count, pageSizeMM, &result);
+
+    std::vector<pdf::PDFInteger> insertedPages;
+    for (int i = 0; i < count; ++i)
+    {
+        insertedPages.push_back(position + i);
+    }
+    finishPageOperation(operationResult, std::move(result), std::move(insertedPages));
+}
+
+void PDFSidebarWidget::onThumbnailActionInsertPages()
+{
+    std::vector<pdf::PDFInteger> pages = getSelectedPages();
+    if (!m_document || !m_editable || pages.empty())
+    {
+        return;
+    }
+
+    QSharedPointer<pdf::PDFDocument> sourceDocument;
+    std::vector<pdf::PDFInteger> sourcePages;
+    if (!chooseSourcePages(tr("Insert Pages"), sourceDocument, sourcePages))
+    {
+        return;
+    }
+
+    QStringList positions = { tr("After page %1").arg(pdf::PDFPageOperations::getPageLabelOrNumber(m_document, pages.back())),
+                              tr("Before page %1").arg(pdf::PDFPageOperations::getPageLabelOrNumber(m_document, pages.front())),
+                              tr("At the beginning of the document"),
+                              tr("At the end of the document") };
+    bool ok = false;
+    const QString selectedPosition = QInputDialog::getItem(this, tr("Insert Pages"), tr("Insert pages:"), positions, 0, false, &ok);
+    if (!ok)
+    {
+        return;
+    }
+
+    pdf::PDFInteger position = pages.back() + 1;
+    switch (positions.indexOf(selectedPosition))
+    {
+        case 1:
+            position = pages.front();
+            break;
+        case 2:
+            position = 0;
+            break;
+        case 3:
+            position = pdf::PDFInteger(m_document->getCatalog()->getPageCount());
+            break;
+        default:
+            break;
+    }
+
+    pdf::PDFDocument result;
+    pdf::PDFOperationResult operationResult = pdf::PDFPageOperations::insertPages(m_document, position, sourceDocument.data(), sourcePages, &result);
+
+    std::vector<pdf::PDFInteger> insertedPages;
+    for (size_t i = 0; i < sourcePages.size(); ++i)
+    {
+        insertedPages.push_back(position + pdf::PDFInteger(i));
+    }
+    finishPageOperation(operationResult, std::move(result), std::move(insertedPages));
+}
+
+void PDFSidebarWidget::onThumbnailActionExtractPages()
+{
+    std::vector<pdf::PDFInteger> pages = getSelectedPages();
+    if (!m_document || pages.empty())
+    {
+        return;
+    }
+
+    pdf::PDFDocument result;
+    pdf::PDFOperationResult operationResult = pdf::PDFPageOperations::extractPages(m_document, pages, &result);
+    if (!operationResult)
+    {
+        QMessageBox::critical(this, tr("Error"), operationResult.getErrorMessage());
+        return;
+    }
+
+    const QString fileName = QFileDialog::getSaveFileName(this, tr("Extract Pages"), QString(), tr("Portable Document (*.pdf);;All files (*.*)"));
+    if (fileName.isEmpty())
+    {
+        return;
+    }
+
+    pdf::PDFDocumentWriter writer(nullptr);
+    pdf::PDFOperationResult writeResult = writer.write(fileName, &result, true);
+    if (!writeResult)
+    {
+        QMessageBox::critical(this, tr("Error"), writeResult.getErrorMessage());
+    }
+}
+
+void PDFSidebarWidget::onThumbnailActionReplacePages()
+{
+    std::vector<pdf::PDFInteger> pages = getSelectedPages();
+    if (!m_document || !m_editable || pages.empty())
+    {
+        return;
+    }
+
+    QSharedPointer<pdf::PDFDocument> sourceDocument;
+    std::vector<pdf::PDFInteger> sourcePages;
+    if (!chooseSourcePages(tr("Replace Pages"), sourceDocument, sourcePages))
+    {
+        return;
+    }
+
+    pdf::PDFDocument result;
+    pdf::PDFOperationResult operationResult = pdf::PDFPageOperations::replacePages(m_document, pages, sourceDocument.data(), sourcePages, &result);
+
+    std::vector<pdf::PDFInteger> insertedPages;
+    for (size_t i = 0; i < sourcePages.size(); ++i)
+    {
+        insertedPages.push_back(pages.front() + pdf::PDFInteger(i));
+    }
+    finishPageOperation(operationResult, std::move(result), std::move(insertedPages));
+}
+
+void PDFSidebarWidget::onThumbnailActionDeletePages()
+{
+    std::vector<pdf::PDFInteger> pages = getSelectedPages();
+    if (!m_document || !m_editable || pages.empty())
+    {
+        return;
+    }
+
+    const pdf::PDFInteger pageCount = pdf::PDFInteger(m_document->getCatalog()->getPageCount());
+    if (pdf::PDFInteger(pages.size()) >= pageCount)
+    {
+        QMessageBox::critical(this, tr("Error"), tr("All pages of the document can't be deleted."));
+        return;
+    }
+
+    const QString question = pages.size() == 1 ? tr("Delete page %1?").arg(pdf::PDFPageOperations::getPageLabelOrNumber(m_document, pages.front()))
+                                               : tr("Delete %1 selected pages?").arg(pages.size());
+    if (QMessageBox::question(this, tr("Delete Pages"), question) != QMessageBox::Yes)
+    {
+        return;
+    }
+
+    pdf::PDFDocument result;
+    pdf::PDFOperationResult operationResult = pdf::PDFPageOperations::removePages(m_document, pages, &result);
+    const pdf::PDFInteger remainingPageCount = pageCount - pdf::PDFInteger(pages.size());
+    const pdf::PDFInteger selectedPage = qBound(pdf::PDFInteger(0), pages.front(), remainingPageCount - 1);
+    finishPageOperation(operationResult, std::move(result), { selectedPage });
+}
+
+void PDFSidebarWidget::rotateSelectedPages(int angle)
+{
+    std::vector<pdf::PDFInteger> pages = getSelectedPages();
+    if (!m_document || !m_editable || pages.empty())
+    {
+        return;
+    }
+
+    pdf::PDFDocument result;
+    pdf::PDFOperationResult operationResult = pdf::PDFPageOperations::rotatePages(m_document, pages, angle, &result);
+    finishPageOperation(operationResult, std::move(result), pages);
+}
+
+void PDFSidebarWidget::onThumbnailActionRenamePageLabel()
+{
+    std::vector<pdf::PDFInteger> pages = getSelectedPages();
+    if (!m_document || !m_editable || pages.empty())
+    {
+        return;
+    }
+
+    const pdf::PDFInteger pageIndex = pages.front();
+    bool ok = false;
+    const QString label = QInputDialog::getText(this, tr("Rename Page Label"), tr("Label of page %1:").arg(pageIndex + 1), QLineEdit::Normal, pdf::PDFPageOperations::getPageLabelOrNumber(m_document, pageIndex), &ok);
+    if (!ok)
+    {
+        return;
+    }
+
+    pdf::PDFDocument result;
+    pdf::PDFOperationResult operationResult = pdf::PDFPageOperations::setPageLabel(m_document, pageIndex, label, &result);
+    finishPageOperation(operationResult, std::move(result), { pageIndex });
+}
+
+void PDFSidebarWidget::onThumbnailActionResetPageLabels()
+{
+    if (!m_document || !m_editable)
+    {
+        return;
+    }
+
+    std::vector<pdf::PDFInteger> pages = getSelectedPages();
+    pdf::PDFDocument result;
+    pdf::PDFOperationResult operationResult = pdf::PDFPageOperations::resetPageLabels(m_document, &result);
+    finishPageOperation(operationResult, std::move(result), std::move(pages));
 }
 
 }   // namespace pdfviewer

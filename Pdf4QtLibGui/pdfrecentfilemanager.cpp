@@ -119,6 +119,7 @@ void PDFRecentFileManager::update()
     }
 
     updateClearRecentFileAction();
+    Q_EMIT recentFilesChanged();
 }
 
 void PDFRecentFileManager::updateClearRecentFileAction()

@@ -25,6 +25,7 @@
 
 #include "pdfaboutdialog.h"
 #include "pdfsidebarwidget.h"
+#include "pdfrecentfilemanager.h"
 #include "pdfadvancedfindwidget.h"
 #include "pdfviewersettingsdialog.h"
 #include "pdfdocumentpropertiesdialog.h"
@@ -326,6 +327,26 @@ PDFEditorMainWindow::PDFEditorMainWindow(QWidget* parent) :
     connect(m_sidebarWidget, &PDFSidebarWidget::actionTriggered, m_programController, &PDFProgramController::onActionTriggered);
     connect(m_sidebarWidget, &PDFSidebarWidget::documentModified, m_programController, &PDFProgramController::onDocumentModified);
     connect(m_sidebarWidget, &PDFSidebarWidget::sidebarVisibilityRequested, this, &PDFEditorMainWindow::onSidebarVisibilityRequested);
+
+    // File Access page lists the recent files, thumbnails offer the page operations
+    m_sidebarWidget->setRecentFileManager(m_programController->getRecentFileManager());
+    connect(m_sidebarWidget, &PDFSidebarWidget::fileOpenRequested, m_programController, &PDFProgramController::openDocument);
+    {
+        std::vector<QAction*> thumbnailActions;
+        for (PDFActionManager::Action actionType : { PDFActionManager::PageGeometry, PDFActionManager::InsertPageNumbers, PDFActionManager::RenderToImages, PDFActionManager::SendByMail, PDFActionManager::Print })
+        {
+            if (QAction* action = m_actionManager->getAction(actionType))
+            {
+                thumbnailActions.push_back(action);
+            }
+        }
+        m_sidebarWidget->setThumbnailAdditionalActions(std::move(thumbnailActions));
+    }
+    for (QAction* action : m_sidebarWidget->getThumbnailActions())
+    {
+        addAction(action);
+        m_actionManager->addAdditionalAction(action);
+    }
     for (QAction* action : m_sidebarWidget->getOutlineActions())
     {
         m_actionManager->addAdditionalAction(action);
