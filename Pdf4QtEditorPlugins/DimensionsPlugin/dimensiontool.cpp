@@ -26,6 +26,9 @@
 #include "pdfcms.h"
 
 #include <QPainter>
+#include <algorithm>
+#include <QKeyEvent>
+#include <QMouseEvent>
 
 DimensionTool::DimensionTool(Style style, pdf::PDFDrawWidgetProxy* proxy, QAction* action, QObject* parent) :
     BaseClass(proxy, action, parent),
@@ -68,6 +71,24 @@ void DimensionTool::drawPage(QPainter* painter,
 
     painter->setPen(convertor.convert(QColor(Qt::black), false, true));
     const std::vector<QPointF>& points = m_pickTool->getPickedPoints();
+
+    if (m_style == Count)
+    {
+        // Marks of a count are not connected, each mark is drawn as a circle
+        // with its sequence number
+        const qreal radius = m_previewPointPixelSize * 1.5;
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        for (size_t i = 0; i < points.size(); ++i)
+        {
+            const QPointF center = pagePointToDevicePointMatrix.map(points[i]);
+            painter->drawEllipse(center, radius, radius);
+            painter->drawText(center + QPointF(radius + 2.0, -radius), QString::number(i + 1));
+        }
+        painter->restore();
+        return;
+    }
+
     for (size_t i = 1; i < points.size(); ++i)
     {
         painter->drawLine(pagePointToDevicePointMatrix.map(points[i - 1]), pagePointToDevicePointMatrix.map(points[i]));
@@ -95,13 +116,19 @@ void DimensionTool::onPointPicked(pdf::PDFInteger pageIndex, QPointF pagePoint)
 {
     Q_UNUSED(pagePoint);
 
-    if (Dimension::isComplete(getDimensionType(), m_pickTool->getPickedPoints()))
+    if (Dimension::isComplete(getDimensionType(), m_pickTool->getPickedPoints()) || isClosingPointPicked())
     {
         // Create a new dimension...
         std::vector<QPointF> points = m_pickTool->getPickedPoints();
         for (QPointF& point : points)
         {
             point = adjustPagePoint(point);
+        }
+
+        if (points.size() > 2 && isClosedType())
+        {
+            // Close the polygon exactly, the closing point can differ by a rounding error
+            points.back() = points.front();
         }
 
         pdf::PDFReal measuredValue = getMeasuredValue(pageIndex, points);
@@ -120,10 +147,85 @@ void DimensionTool::onPointPicked(pdf::PDFInteger pageIndex, QPointF pagePoint)
         m_pickTool->resetTool();
     }
 
-    if ((m_style == Perimeter || m_style == Area) && m_pickTool->getPickedPoints().size() == 1)
+    if ((m_style == Perimeter || m_style == Area || m_style == Volume) && m_pickTool->getPickedPoints().size() == 1)
     {
         m_pickTool->setCustomSnapPoints(pageIndex, m_pickTool->getPickedPoints());
     }
+}
+
+bool DimensionTool::isClosedType() const
+{
+    const Dimension::Type type = getDimensionType();
+    return type == Dimension::Perimeter || type == Dimension::Area || type == Dimension::Volume;
+}
+
+bool DimensionTool::isClosingPointPicked() const
+{
+    const std::vector<QPointF>& points = m_pickTool->getPickedPoints();
+
+    // At least three vertices and the closing point
+    if (!isClosedType() || points.size() < 4)
+    {
+        return false;
+    }
+
+    // The closing point is snapped to the first point in the device space, but it
+    // is rounded to whole pixels before it is converted back to the page space, so
+    // a tolerance of a few pixels is needed. Device space is in millimeters.
+    constexpr pdf::PDFReal CLOSING_POINT_PIXEL_TOLERANCE = 3.0;
+    const pdf::PDFReal tolerance = getProxy()->transformPixelToDeviceSpace(CLOSING_POINT_PIXEL_TOLERANCE) / pdf::PDF_POINT_TO_MM;
+    return QLineF(points.front(), points.back()).length() <= tolerance;
+}
+
+void DimensionTool::keyPressEvent(QWidget* widget, QKeyEvent* event)
+{
+    if (Dimension::isOpenEndedType(getDimensionType()) && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter))
+    {
+        finishOpenEndedDimension();
+        event->accept();
+        return;
+    }
+
+    BaseClass::keyPressEvent(widget, event);
+}
+
+void DimensionTool::mouseDoubleClickEvent(QWidget* widget, QMouseEvent* event)
+{
+    // The first click of the double click has already picked the last point
+    // (the second click is delivered only as the double click event)
+    if (Dimension::isOpenEndedType(getDimensionType()) && event->button() == Qt::LeftButton)
+    {
+        finishOpenEndedDimension();
+        event->accept();
+        return;
+    }
+
+    BaseClass::mouseDoubleClickEvent(widget, event);
+}
+
+bool DimensionTool::finishOpenEndedDimension()
+{
+    const pdf::PDFInteger pageIndex = m_pickTool->getPageIndex();
+    std::vector<QPointF> points = m_pickTool->getPickedPoints();
+
+    if (getDimensionType() == Dimension::Polylength)
+    {
+        // Repeated clicks at the same place do not form a segment
+        points.erase(std::unique(points.begin(), points.end()), points.end());
+    }
+
+    const bool isValid = pageIndex >= 0 && ((getDimensionType() == Dimension::Polylength && points.size() >= 2) ||
+                                            (getDimensionType() == Dimension::Count && !points.empty()));
+
+    if (isValid)
+    {
+        pdf::PDFReal measuredValue = getMeasuredValue(pageIndex, points);
+        Q_EMIT dimensionCreated(Dimension(getDimensionType(), pageIndex, measuredValue, qMove(points)));
+    }
+
+    m_pickTool->resetTool();
+    Q_EMIT getProxy()->repaintNeeded();
+    return isValid;
 }
 
 void DimensionTool::onRectanglePicked(pdf::PDFInteger pageIndex, QRectF pageRectangle)
@@ -210,6 +312,18 @@ Dimension::Type DimensionTool::getDimensionType() const
 
         case DimensionTool::Angle:
             return Dimension::Type::Angular;
+
+        case DimensionTool::Polylength:
+            return Dimension::Type::Polylength;
+
+        case DimensionTool::Volume:
+            return Dimension::Type::Volume;
+
+        case DimensionTool::Count:
+            return Dimension::Type::Count;
+
+        case DimensionTool::LastStyle:
+            break;
     }
 
     Q_ASSERT(false);
@@ -225,6 +339,7 @@ pdf::PDFReal DimensionTool::getMeasuredValue(pdf::PDFInteger pageIndex, const st
     {
         case Dimension::Linear:
         case Dimension::Perimeter:
+        case Dimension::Polylength:
         {
             pdf::PDFReal length = 0.0;
 
@@ -238,7 +353,9 @@ pdf::PDFReal DimensionTool::getMeasuredValue(pdf::PDFInteger pageIndex, const st
         }
 
         case Dimension::Area:
+        case Dimension::Volume:
         {
+            // The volume is measured as an area, the depth is applied later
             pdf::PDFReal area = 0.0;
 
             // We calculate the area using standard formula for polygons.
@@ -254,6 +371,9 @@ pdf::PDFReal DimensionTool::getMeasuredValue(pdf::PDFInteger pageIndex, const st
             area = qAbs(area) * 0.5;
             return area * page->getUserUnit() * page->getUserUnit();
         }
+
+        case Dimension::Count:
+            return pdf::PDFReal(pickedPoints.size());
 
         case Dimension::Angular:
         {
@@ -280,10 +400,19 @@ bool Dimension::isComplete(Type type, const std::vector<QPointF>& polygon)
 
         case Dimension::Perimeter:
         case Dimension::Area:
-            return polygon.size() > 2 && polygon.front() == polygon.back();
+        case Dimension::Volume:
+            // The closing point is snapped to the first point, but it is converted
+            // from device pixels to the page space again, so it can differ from the
+            // first point by a rounding error
+            return polygon.size() > 2 && QLineF(polygon.front(), polygon.back()).length() < CLOSING_POINT_TOLERANCE;
 
         case Dimension::Angular:
             return polygon.size() == 3;
+
+        case Dimension::Polylength:
+        case Dimension::Count:
+            // Open ended dimensions are finished explicitly by the user
+            return false;
 
         default:
             Q_ASSERT(false);

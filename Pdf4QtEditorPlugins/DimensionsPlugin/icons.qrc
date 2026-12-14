@@ -15,5 +15,8 @@
         <file>scale.svg</file>
         <file>export-measurements.svg</file>
         <file>convert-to-annotations.svg</file>
+        <file>polylength.svg</file>
+        <file>volume.svg</file>
+        <file>count.svg</file>
     </qresource>
 </RCC>
