@@ -86,6 +86,13 @@ PDFBottomToolBar::PDFBottomToolBar(QMainWindow* mainWindow, PDFActionManager* ac
     connect(m_oneFullPageAction, &QAction::triggered, this, &PDFBottomToolBar::onOneFullPageTriggered);
     connect(m_scrollingPagesAction, &QAction::triggered, this, &PDFBottomToolBar::onLayoutActionTriggered);
 
+    if (pdf::PDFWidgetUtils::isDarkTheme())
+    {
+        // Icons of the layouts are drawn in black, they are converted for the dark theme
+        const std::array<QAction*, 4> layoutActions = { m_singlePageAction, m_sideBySideAction, m_oneFullPageAction, m_scrollingPagesAction };
+        pdf::PDFWidgetUtils::convertActionsForDarkTheme(layoutActions, iconSize(), devicePixelRatioF());
+    }
+
     addAction(m_singlePageAction);
     addAction(m_sideBySideAction);
     addSeparator();
