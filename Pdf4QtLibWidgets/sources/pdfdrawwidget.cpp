@@ -147,6 +147,14 @@ void PDFWidget::setSmoothWheelScrolling(bool enabled)
     }
 }
 
+void PDFWidget::setWheelZoomsByDefault(bool enabled)
+{
+    if (PDFDrawWidget* drawWidget = dynamic_cast<PDFDrawWidget*>(m_drawWidget))
+    {
+        drawWidget->setWheelZoomsByDefault(enabled);
+    }
+}
+
 void PDFWidget::setWheelScrollSpeed(int horizontalPercent, int verticalPercent)
 {
     if (PDFDrawWidget* drawWidget = dynamic_cast<PDFDrawWidget*>(m_drawWidget))
@@ -286,6 +294,11 @@ PDFDrawWidget::PDFDrawWidget(PDFWidget* widget, QWidget* parent) :
 
     QObject::connect(&m_autoScrollTimer, &QTimer::timeout, this, &PDFDrawWidget::onAutoScrollTimeout);
     QObject::connect(&m_wheelScrollTimer, &QTimer::timeout, this, &PDFDrawWidget::onWheelScrollTimeout);
+}
+
+void PDFDrawWidget::setWheelZoomsByDefault(bool enabled)
+{
+    m_wheelZoomsByDefault = enabled;
 }
 
 void PDFDrawWidget::setSmoothWheelScrolling(bool enabled)
@@ -738,9 +751,15 @@ void PDFDrawWidget::wheelEvent(QWheelEvent* event)
 
     Qt::KeyboardModifiers keyboardModifiers = QApplication::keyboardModifiers();
     const bool shiftModifier = keyboardModifiers.testFlag(Qt::ShiftModifier);
+    const bool controlModifier = keyboardModifiers.testFlag(Qt::ControlModifier);
+
+    // By default, Ctrl + wheel zooms and the plain wheel scrolls. When the wheel zooms
+    // by default (as in CAD applications), the meaning is swapped. Shift + wheel
+    // scrolls horizontally in both modes.
+    const bool zoomByWheel = m_wheelZoomsByDefault ? (!controlModifier && !shiftModifier) : controlModifier;
 
     PDFDrawWidgetProxy* proxy = m_widget->getDrawWidgetProxy();
-    if (keyboardModifiers.testFlag(Qt::ControlModifier))
+    if (zoomByWheel)
     {
         // Zoom in/Zoom out
         const int angleDeltaY = event->angleDelta().y();

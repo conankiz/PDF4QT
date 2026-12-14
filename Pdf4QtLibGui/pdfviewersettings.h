@@ -149,6 +149,7 @@ public:
 
         // UI scrolling settings
         bool m_smoothWheelScrolling;
+        bool m_wheelZoomsByDefault;
         int m_wheelScrollHorizontalSpeedPercent;
         int m_wheelScrollVerticalSpeedPercent;
 

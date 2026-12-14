@@ -2115,6 +2115,7 @@ void PDFProgramController::onViewerSettingsChanged()
     m_pdfWidget->updateRenderer(m_settings->getRendererEngine());
     m_pdfWidget->updateCacheLimits(qsizetype(m_settings->getCompiledPageCacheLimit() * 1024LL), m_settings->getThumbnailsCacheLimit(), m_settings->getFontCacheLimit(), m_settings->getInstancedFontCacheLimit());
     m_pdfWidget->setSmoothWheelScrolling(m_settings->getSettings().m_smoothWheelScrolling);
+    m_pdfWidget->setWheelZoomsByDefault(m_settings->getSettings().m_wheelZoomsByDefault);
     m_pdfWidget->setWheelScrollSpeed(m_settings->getSettings().m_wheelScrollHorizontalSpeedPercent, m_settings->getSettings().m_wheelScrollVerticalSpeedPercent);
     m_pdfWidget->getDrawWidgetProxy()->setFeatures(m_settings->getFeatures());
     m_pdfWidget->getDrawWidgetProxy()->setPreferredMeshResolutionRatio(m_settings->getPreferredMeshResolutionRatio());
@@ -2623,6 +2624,7 @@ void PDFProgramController::enterFullscreenMode()
                                            m_settings->getFontCacheLimit(),
                                            m_settings->getInstancedFontCacheLimit());
     fullscreenPdfWidget->setSmoothWheelScrolling(m_settings->getSettings().m_smoothWheelScrolling);
+    fullscreenPdfWidget->setWheelZoomsByDefault(m_settings->getSettings().m_wheelZoomsByDefault);
     fullscreenPdfWidget->setWheelScrollSpeed(m_settings->getSettings().m_wheelScrollHorizontalSpeedPercent, m_settings->getSettings().m_wheelScrollVerticalSpeedPercent);
     fullscreenPdfWidget->getDrawWidgetProxy()->setProgress(m_progress);
     fullscreenPdfWidget->getDrawWidgetProxy()->setFeatures(m_settings->getFeatures());

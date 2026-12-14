@@ -100,6 +100,13 @@ public:
     /// \param enabled True to enable smooth wheel scrolling, false for immediate scrolling
     void setSmoothWheelScrolling(bool enabled);
 
+    /// Swaps the meaning of the mouse wheel. When enabled, the plain mouse wheel
+    /// zooms in/out around the cursor and Ctrl + mouse wheel scrolls the pages
+    /// (as in CAD applications). When disabled, the plain wheel scrolls and
+    /// Ctrl + wheel zooms. Shift + wheel always scrolls horizontally.
+    /// \param enabled True, if plain mouse wheel zooms
+    void setWheelZoomsByDefault(bool enabled);
+
     /// Sets mouse wheel scrolling speed multipliers in percent.
     /// The value 100 means default speed, values above 100 increase speed,
     /// and values below 100 decrease speed.
@@ -171,6 +178,13 @@ public:
     /// \param enabled True to enable smooth wheel scrolling, false for immediate scrolling
     void setSmoothWheelScrolling(bool enabled);
 
+    /// Swaps the meaning of the mouse wheel. When enabled, the plain mouse wheel
+    /// zooms in/out around the cursor and Ctrl + mouse wheel scrolls the pages
+    /// (as in CAD applications). When disabled, the plain wheel scrolls and
+    /// Ctrl + wheel zooms. Shift + wheel always scrolls horizontally.
+    /// \param enabled True, if plain mouse wheel zooms
+    void setWheelZoomsByDefault(bool enabled);
+
     /// Sets mouse wheel scrolling speed multipliers in percent.
     /// The value 100 means default speed, values above 100 increase speed,
     /// and values below 100 decrease speed.
@@ -233,6 +247,7 @@ private:
     QPointF m_wheelScrollPendingOffset;
     QImage m_blend2DframeBuffer;
     bool m_smoothWheelScrolling = true;
+    bool m_wheelZoomsByDefault = false;
     PDFReal m_horizontalWheelScrollSpeed = 1.0;
     PDFReal m_verticalWheelScrollSpeed = 1.0;
 };

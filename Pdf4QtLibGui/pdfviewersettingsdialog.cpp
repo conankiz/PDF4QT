@@ -412,6 +412,7 @@ void PDFViewerSettingsDialog::loadData()
     ui->sidebarButtonIconSizeComboBox->setCurrentIndex(ui->sidebarButtonIconSizeComboBox->findData(static_cast<int>(m_settings.m_sidebarButtonIconSize)));
     ui->showSidebarOnDocumentOpenCheckBox->setChecked(m_settings.m_showSidebarOnDocumentOpen);
     ui->smoothMiddleMouseScrollingCheckBox->setChecked(m_settings.m_smoothWheelScrolling);
+    ui->wheelZoomsByDefaultCheckBox->setChecked(m_settings.m_wheelZoomsByDefault);
     ui->horizontalMouseWheelScrollSpeedEdit->setValue(m_settings.m_wheelScrollHorizontalSpeedPercent);
     ui->verticalMouseWheelScrollSpeedEdit->setValue(m_settings.m_wheelScrollVerticalSpeedPercent);
     ui->languageCombo->setCurrentIndex(ui->languageCombo->findData(static_cast<int>(m_settings.m_language)));
@@ -795,6 +796,10 @@ void PDFViewerSettingsDialog::saveData()
     else if (sender == ui->smoothMiddleMouseScrollingCheckBox)
     {
         m_settings.m_smoothWheelScrolling = ui->smoothMiddleMouseScrollingCheckBox->isChecked();
+    }
+    else if (sender == ui->wheelZoomsByDefaultCheckBox)
+    {
+        m_settings.m_wheelZoomsByDefault = ui->wheelZoomsByDefaultCheckBox->isChecked();
     }
     else if (sender == ui->horizontalMouseWheelScrollSpeedEdit)
     {
