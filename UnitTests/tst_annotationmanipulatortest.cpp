@@ -121,6 +121,7 @@ private slots:
     void removableParts();
     void freeTextRectangle();
     void freeTextCalloutLine();
+    void freeTextLeaders();
 
 private:
     /// Text stored under the key of the annotation dictionary
@@ -2822,6 +2823,142 @@ void AnnotationManipulatorTest::freeTextCalloutLine()
     QVERIFY(!PDFAnnotationManipulator::setFreeTextCalloutLine(&invalidBuilder, plain, { QPointF(1, 1), QPointF(2, 2), QPointF(3, 3), QPointF(4, 4) }));
     QVERIFY(!PDFAnnotationManipulator::setFreeTextCalloutLine(&invalidBuilder, square, { QPointF(1, 1), QPointF(2, 2) }));
     QVERIFY(!PDFAnnotationManipulator::setFreeTextCalloutLine(nullptr, plain, { QPointF(1, 1), QPointF(2, 2) }));
+}
+
+void AnnotationManipulatorTest::freeTextLeaders()
+{
+    PDFDocumentBuilder builder;
+    const PDFObjectReference page = builder.appendPage(QRectF(0, 0, 400, 400));
+    const PDFObjectReference plain = builder.createAnnotationFreeText(page, QRectF(210, 210, 100, 50), "Title", "Subject", "Contents", Qt::AlignLeft);
+    const PDFObjectReference square = builder.createAnnotationSquare(page, QRectF(100, 100, 50, 30), 2.0, Qt::yellow, Qt::black, "Title", "Subject", "Contents");
+    const PDFObjectReference polygon = builder.createAnnotationPolygon(page, QPolygonF({ QPointF(10, 10), QPointF(60, 10), QPointF(30, 50) }), 1.0, Qt::red, Qt::blue, "Title", "Subject", "Contents");
+    const PDFDocument document = builder.build();
+
+    // The first leader is the callout line, it starts at the middle of the nearest edge of the text box
+    PDFDocumentBuilder addBuilder(&document);
+    QVERIFY(PDFAnnotationManipulator::addFreeTextLeader(&addBuilder, plain, QPointF(100, 100)));
+    QVERIFY(PDFAnnotationManipulator::addFreeTextLeader(&addBuilder, plain, QPointF(350, 150)));
+    const PDFDocument callout = addBuilder.build();
+
+    QVERIFY(fuzzyCompare(numbers(callout, plain, "CL"), std::vector<PDFReal>{ 100, 100, 210, 235 }));
+    QVERIFY(fuzzyCompare(numbers(callout, plain, "PDF4QT_Leaders"), std::vector<PDFReal>{ 350, 150 }));
+    QCOMPARE(entry(callout, plain, "IT").getString(), QByteArray("FreeTextCallout"));
+    QVERIFY(fuzzyCompare(PDFAnnotationManipulator::getFreeTextRectangle(&callout.getStorage(), plain), QRectF(210, 210, 100, 50)));
+    QVERIFY(rectangle(callout, plain).contains(QPointF(350, 150)));
+    QVERIFY(rectangle(callout, plain).contains(QPointF(100, 100)));
+
+    PDFAnnotationPtr annotation = PDFAnnotation::parse(&callout.getStorage(), plain);
+    PDFAnnotationManipulator::EditablePoints points = PDFAnnotationManipulator::getEditablePoints(annotation.data());
+    QVERIFY(points.isCalloutLine);
+    QCOMPARE(points.points.size(), size_t(3));
+    QCOMPARE(points.leaderTipCount, size_t(1));
+    QCOMPARE(points.minimalCount, size_t(3));
+    QCOMPARE(points.maximalCount, size_t(4));
+    QCOMPARE(points.getSegmentCount(), size_t(1));
+
+    std::vector<QPolygonF> leaders = PDFAnnotationManipulator::getFreeTextLeaders(annotation.data());
+    QCOMPARE(leaders.size(), size_t(2));
+    QCOMPARE(leaders[0], QPolygonF({ QPointF(100, 100), QPointF(210, 235) }));
+    QCOMPARE(leaders[1], QPolygonF({ QPointF(350, 150), QPointF(310, 235) }));
+
+    // The tip of the additional leader is dragged, the callout line stays
+    PDFDocumentBuilder pointsBuilder(&callout);
+    QVERIFY(PDFAnnotationManipulator::setEditablePoints(&pointsBuilder, plain, { QPointF(100, 100), QPointF(210, 235), QPointF(360, 140) }));
+    PDFDocument modified = pointsBuilder.build();
+    QVERIFY(fuzzyCompare(numbers(modified, plain, "CL"), std::vector<PDFReal>{ 100, 100, 210, 235 }));
+    QVERIFY(fuzzyCompare(numbers(modified, plain, "PDF4QT_Leaders"), std::vector<PDFReal>{ 360, 140 }));
+
+    // Moved callout moves the tips of all leaders
+    PDFDocumentBuilder moveBuilder(&callout);
+    QVERIFY(PDFAnnotationManipulator::transformAnnotation(&moveBuilder, plain, QTransform::fromTranslate(10, 5)));
+    modified = moveBuilder.build();
+    QVERIFY(fuzzyCompare(numbers(modified, plain, "CL"), std::vector<PDFReal>{ 110, 105, 220, 240 }));
+    QVERIFY(fuzzyCompare(numbers(modified, plain, "PDF4QT_Leaders"), std::vector<PDFReal>{ 360, 155 }));
+    QVERIFY(fuzzyCompare(PDFAnnotationManipulator::getFreeTextRectangle(&modified.getStorage(), plain), QRectF(220, 215, 100, 50)));
+
+    // Rotated callout - the text box is only moved, the tips are transformed exactly
+    QTransform rotation;
+    rotation.translate(200, 200);
+    rotation.rotate(30);
+    rotation.translate(-200, -200);
+    PDFDocumentBuilder rotateBuilder(&callout);
+    QVERIFY(PDFAnnotationManipulator::transformAnnotation(&rotateBuilder, plain, rotation));
+    modified = rotateBuilder.build();
+    const QPointF rotatedTip = rotation.map(QPointF(350, 150));
+    QVERIFY(fuzzyCompare(numbers(modified, plain, "PDF4QT_Leaders"), std::vector<PDFReal>{ rotatedTip.x(), rotatedTip.y() }));
+
+    // Resized text box keeps the tips
+    PDFDocumentBuilder resizeBuilder(&callout);
+    QVERIFY(PDFAnnotationManipulator::setFreeTextRectangle(&resizeBuilder, plain, QRectF(200, 200, 120, 60)));
+    modified = resizeBuilder.build();
+    QVERIFY(fuzzyCompare(numbers(modified, plain, "PDF4QT_Leaders"), std::vector<PDFReal>{ 350, 150 }));
+    QVERIFY(fuzzyCompare(PDFAnnotationManipulator::getFreeTextRectangle(&modified.getStorage(), plain), QRectF(200, 200, 120, 60)));
+
+    // Replaced callout line keeps the additional leaders, removed callout line removes them
+    PDFDocumentBuilder replaceBuilder(&callout);
+    QVERIFY(PDFAnnotationManipulator::setFreeTextCalloutLine(&replaceBuilder, plain, { QPointF(50, 50), QPointF(210, 235) }));
+    modified = replaceBuilder.build();
+    QVERIFY(fuzzyCompare(numbers(modified, plain, "PDF4QT_Leaders"), std::vector<PDFReal>{ 350, 150 }));
+
+    PDFDocumentBuilder clearBuilder(&callout);
+    QVERIFY(PDFAnnotationManipulator::setFreeTextCalloutLine(&clearBuilder, plain, { }));
+    modified = clearBuilder.build();
+    QVERIFY(entry(modified, plain, "CL").isNull());
+    QVERIFY(entry(modified, plain, "PDF4QT_Leaders").isNull());
+
+    // Removal of the additional leader
+    PDFDocumentBuilder removeTipBuilder(&callout);
+    QVERIFY(PDFAnnotationManipulator::removeFreeTextLeader(&removeTipBuilder, plain, 1));
+    modified = removeTipBuilder.build();
+    QVERIFY(fuzzyCompare(numbers(modified, plain, "CL"), std::vector<PDFReal>{ 100, 100, 210, 235 }));
+    QVERIFY(entry(modified, plain, "PDF4QT_Leaders").isNull());
+
+    // Removal of the callout line - the additional leader becomes the callout line
+    PDFDocumentBuilder removeCalloutBuilder(&callout);
+    QVERIFY(PDFAnnotationManipulator::removeFreeTextLeader(&removeCalloutBuilder, plain, 0));
+    modified = removeCalloutBuilder.build();
+    QVERIFY(fuzzyCompare(numbers(modified, plain, "CL"), std::vector<PDFReal>{ 350, 150, 310, 235 }));
+    QVERIFY(entry(modified, plain, "PDF4QT_Leaders").isNull());
+
+    // Removal of the last leader - the annotation is a plain text box again
+    PDFDocumentBuilder removeLastBuilder(&modified);
+    QVERIFY(PDFAnnotationManipulator::removeFreeTextLeader(&removeLastBuilder, plain, 0));
+    PDFDocument plainAgain = removeLastBuilder.build();
+    QVERIFY(entry(plainAgain, plain, "CL").isNull());
+    QCOMPARE(entry(plainAgain, plain, "IT").getString(), QByteArray("FreeText"));
+
+    // Callout line without the rectangle differences - the leaders end at the annotation rectangle
+    PDFDocumentBuilder noDifferencesBuilder(&callout);
+    PDFObjectFactory factory;
+    factory.beginDictionary();
+    factory.beginDictionaryItem("RD");
+    factory << PDFObject();
+    factory.endDictionaryItem();
+    factory.endDictionary();
+    noDifferencesBuilder.mergeTo(plain, factory.takeObject());
+    modified = noDifferencesBuilder.build();
+    annotation = PDFAnnotation::parse(&modified.getStorage(), plain);
+    leaders = PDFAnnotationManipulator::getFreeTextLeaders(annotation.data());
+    QCOMPARE(leaders.size(), size_t(2));
+    QCOMPARE(leaders[1].back(), PDFFreeTextAnnotation::getLeaderAttachPoint(rectangle(modified, plain), QPointF(350, 150)));
+
+    // Annotations without leaders
+    annotation = PDFAnnotation::parse(&document.getStorage(), plain);
+    QVERIFY(PDFAnnotationManipulator::getFreeTextLeaders(annotation.data()).empty());
+    QCOMPARE(PDFAnnotationManipulator::getEditablePoints(annotation.data()).getSegmentCount(), size_t(0));
+    annotation = PDFAnnotation::parse(&document.getStorage(), polygon);
+    QCOMPARE(PDFAnnotationManipulator::getEditablePoints(annotation.data()).getSegmentCount(), size_t(3));
+
+    // Invalid arguments
+    PDFDocumentBuilder invalidBuilder(&document);
+    QVERIFY(!PDFAnnotationManipulator::addFreeTextLeader(nullptr, plain, QPointF(1, 1)));
+    QVERIFY(!PDFAnnotationManipulator::addFreeTextLeader(&invalidBuilder, PDFObjectReference(), QPointF(1, 1)));
+    QVERIFY(!PDFAnnotationManipulator::addFreeTextLeader(&invalidBuilder, square, QPointF(1, 1)));
+    QVERIFY(!PDFAnnotationManipulator::removeFreeTextLeader(nullptr, plain, 0));
+    QVERIFY(!PDFAnnotationManipulator::removeFreeTextLeader(&invalidBuilder, PDFObjectReference(), 0));
+    QVERIFY(!PDFAnnotationManipulator::removeFreeTextLeader(&invalidBuilder, plain, 0));
+    PDFDocumentBuilder invalidIndexBuilder(&callout);
+    QVERIFY(!PDFAnnotationManipulator::removeFreeTextLeader(&invalidIndexBuilder, plain, 2));
 }
 
 void AnnotationManipulatorTest::reviewMeasurementAmbiguousArea()

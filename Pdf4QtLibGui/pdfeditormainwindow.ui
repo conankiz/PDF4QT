@@ -225,6 +225,7 @@
     <addaction name="actionCreateHyperlink"/>
     <addaction name="menuHyperlinkToThisPDF"/>
     <addaction name="actionInlineText"/>
+    <addaction name="actionCreateCallout"/>
     <addaction name="actionCreateStraightLine"/>
     <addaction name="actionCreatePolyline"/>
     <addaction name="actionCreateRectangle"/>
@@ -966,6 +967,24 @@
    </property>
    <property name="text">
     <string>&amp;Inline text</string>
+   </property>
+  </action>
+  <action name="actionCreateCallout">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="icon">
+    <iconset resource="pdf4qtlibgui.qrc">
+     <normaloff>:/resources/annot-callout.svg</normaloff>:/resources/annot-callout.svg</iconset>
+   </property>
+   <property name="text">
+    <string>&amp;Callout</string>
+   </property>
+   <property name="toolTip">
+    <string>Callout (Q) - text box with an arrow</string>
+   </property>
+   <property name="shortcut">
+    <string>Q</string>
    </property>
   </action>
   <action name="actionInsertPageNumbers">

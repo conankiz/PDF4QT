@@ -170,6 +170,7 @@ public:
         std::vector<QPointF> points;
         bool isClosed = false;      ///< Points form a closed shape (polygon)
         bool isCalloutLine = false; ///< Points are the callout line of a free text annotation
+        size_t leaderTipCount = 0;  ///< Count of the tips of the additional leaders of a callout (the last points)
         bool isQuadEnds = false;    ///< Points are the ends of the marked regions (two points for each quadrilateral)
         std::vector<size_t> strokeSizes; ///< Points are the points of the strokes of an ink (count of the points of each stroke)
         size_t minimalCount = 0;    ///< Minimal number of the points
@@ -182,6 +183,10 @@ public:
 
         /// Returns true, if a point can be inserted (into any segment)
         bool canInsertPoint() const { return isValid() && points.size() < maximalCount; }
+
+        /// Returns the count of the segments connecting the points (the tips of the
+        /// additional leaders of a callout are not connected with the other points)
+        size_t getSegmentCount() const { return !isValid() ? 0 : (isClosed ? points.size() : points.size() - 1 - leaderTipCount); }
 
         /// Returns true, if the point can be removed. A callout line can lose
         /// only its knee - its end points are the essence of the callout.
@@ -312,6 +317,30 @@ public:
     /// \param calloutLine Callout line (two or three points, the first one is the tip), or empty array
     /// \returns true, if the annotation has been modified
     static bool setFreeTextCalloutLine(PDFDocumentBuilder* builder, PDFObjectReference annotation, const std::vector<QPointF>& calloutLine);
+
+    /// Returns the leaders of a free text annotation (callout) as polylines starting
+    /// at their tips - the callout line is the first one (it can have a knee), the
+    /// additional leaders are straight lines ending at the text box.
+    /// \param annotation Annotation
+    static std::vector<QPolygonF> getFreeTextLeaders(const PDFAnnotation* annotation);
+
+    /// Adds a leader pointing to \p tip to a free text annotation. If the annotation has
+    /// no callout line, then the callout line is created, otherwise an additional leader
+    /// is added. The leader starts at the middle of the edge of the text box facing the tip.
+    /// \param builder Document builder
+    /// \param annotation Annotation
+    /// \param tip Place, to which the leader points (page coordinates)
+    /// \returns true, if the annotation has been modified
+    static bool addFreeTextLeader(PDFDocumentBuilder* builder, PDFObjectReference annotation, const QPointF& tip);
+
+    /// Removes a leader of a free text annotation (index into \ref getFreeTextLeaders).
+    /// If the callout line is removed and there is an additional leader, then the first
+    /// additional leader becomes the callout line.
+    /// \param builder Document builder
+    /// \param annotation Annotation
+    /// \param index Index of the leader
+    /// \returns true, if the annotation has been modified
+    static bool removeFreeTextLeader(PDFDocumentBuilder* builder, PDFObjectReference annotation, size_t index);
 
     /// Returns the page, on which the annotation is. The entry P of the annotation
     /// is optional (and it can be wrong), so it is used only as a hint - if the page
@@ -444,7 +473,12 @@ private:
 
     /// Sets the geometry of a free text annotation with a callout line. Returns
     /// the new annotation rectangle (the dictionary is updated except the entry Rect).
-    static QRectF setFreeTextGeometry(PDFDictionaryBuilder& dictionary, const QRectF& textRectangle, const std::vector<QPointF>& calloutLine, PDFReal margin);
+    static QRectF setFreeTextGeometry(PDFDictionaryBuilder& dictionary, const QRectF& textRectangle, const std::vector<QPointF>& calloutLine, const std::vector<QPointF>& leaderTips, PDFReal margin);
+
+    /// Sets the callout line and the tips of the additional leaders of a free text
+    /// annotation with a valid text box, updates its rectangle and its appearance.
+    static bool setLeaderPoints(PDFDocumentBuilder* builder, PDFObjectReference annotation, const QRectF& textRectangle,
+                                const std::vector<QPointF>& calloutLine, const std::vector<QPointF>& leaderTips);
 
     /// Moves the rectangle based annotation to the transformed position. The tip
     /// of the callout line of a free text annotation is transformed exactly, the

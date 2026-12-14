@@ -413,9 +413,9 @@ PDFCreateFreeTextTool::PDFCreateFreeTextTool(PDFDrawWidgetProxy* proxy, PDFToolM
     updateActions();
 }
 
-bool PDFCreateFreeTextTool::configureFreeText(QString& text)
+bool PDFCreateFreeTextTool::configureFreeText(QWidget* parent, QString& text, PDFFreeTextStyle& style, bool& autoResizeToContents)
 {
-    QDialog dialog(getProxy()->getWidget());
+    QDialog dialog(parent);
     dialog.setWindowTitle(tr("Free text annotation"));
 
     QVBoxLayout* rootLayout = new QVBoxLayout(&dialog);
@@ -425,15 +425,15 @@ bool PDFCreateFreeTextTool::configureFreeText(QString& text)
     textEdit->setMinimumHeight(140);
 
     QFontComboBox* fontCombo = new QFontComboBox(&dialog);
-    if (!m_style.fontFamily.isEmpty())
+    if (!style.fontFamily.isEmpty())
     {
-        fontCombo->setCurrentFont(QFont(m_style.fontFamily));
+        fontCombo->setCurrentFont(QFont(style.fontFamily));
     }
 
     QDoubleSpinBox* fontSizeSpinBox = new QDoubleSpinBox(&dialog);
     fontSizeSpinBox->setRange(1.0, 512.0);
     fontSizeSpinBox->setDecimals(1);
-    fontSizeSpinBox->setValue(m_style.fontSize);
+    fontSizeSpinBox->setValue(style.fontSize);
 
     QPushButton* colorButton = new QPushButton(tr("Select"), &dialog);
     auto updateColorButton = [colorButton](const QColor& color)
@@ -442,14 +442,14 @@ bool PDFCreateFreeTextTool::configureFreeText(QString& text)
         colorButton->setText(effectiveColor.name(QColor::HexRgb));
         colorButton->setStyleSheet(QString("background-color: %1;").arg(effectiveColor.name(QColor::HexRgb)));
     };
-    updateColorButton(m_style.textColor);
+    updateColorButton(style.textColor);
 
     QComboBox* alignmentCombo = new QComboBox(&dialog);
     alignmentCombo->addItem(tr("Left"), static_cast<int>(Qt::AlignLeft));
     alignmentCombo->addItem(tr("Center"), static_cast<int>(Qt::AlignHCenter));
     alignmentCombo->addItem(tr("Right"), static_cast<int>(Qt::AlignRight));
 
-    const Qt::Alignment horizontalAlignment = Qt::Alignment(m_style.textAlignment) & Qt::AlignHorizontal_Mask;
+    const Qt::Alignment horizontalAlignment = Qt::Alignment(style.textAlignment) & Qt::AlignHorizontal_Mask;
     int alignmentIndex = alignmentCombo->findData(static_cast<int>(horizontalAlignment));
     if (alignmentIndex < 0)
     {
@@ -458,7 +458,7 @@ bool PDFCreateFreeTextTool::configureFreeText(QString& text)
     alignmentCombo->setCurrentIndex(alignmentIndex);
 
     QCheckBox* autoResizeCheckBox = new QCheckBox(tr("Automatically expand annotation to fit text"), &dialog);
-    autoResizeCheckBox->setChecked(m_autoResizeToContents);
+    autoResizeCheckBox->setChecked(autoResizeToContents);
 
     formLayout->addRow(tr("Text:"), textEdit);
     formLayout->addRow(tr("Font:"), fontCombo);
@@ -473,7 +473,7 @@ bool PDFCreateFreeTextTool::configureFreeText(QString& text)
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
-    QColor selectedColor = m_style.textColor;
+    QColor selectedColor = style.textColor;
     connect(colorButton, &QPushButton::clicked, &dialog, [&dialog, &selectedColor, updateColorButton]()
     {
         QColor color = QColorDialog::getColor(selectedColor, &dialog, QObject::tr("Text color"));
@@ -490,11 +490,11 @@ bool PDFCreateFreeTextTool::configureFreeText(QString& text)
     }
 
     text = textEdit->toPlainText();
-    m_style.fontFamily = fontCombo->currentFont().family();
-    m_style.fontSize = fontSizeSpinBox->value();
-    m_style.textColor = selectedColor.isValid() ? selectedColor : QColor(Qt::black);
-    m_style.textAlignment = TextAlignment(Qt::AlignTop | Qt::Alignment(alignmentCombo->currentData().toInt()));
-    m_autoResizeToContents = autoResizeCheckBox->isChecked();
+    style.fontFamily = fontCombo->currentFont().family();
+    style.fontSize = fontSizeSpinBox->value();
+    style.textColor = selectedColor.isValid() ? selectedColor : QColor(Qt::black);
+    style.textAlignment = TextAlignment(Qt::AlignTop | Qt::Alignment(alignmentCombo->currentData().toInt()));
+    autoResizeToContents = autoResizeCheckBox->isChecked();
 
     return !text.trimmed().isEmpty();
 }
@@ -502,7 +502,7 @@ bool PDFCreateFreeTextTool::configureFreeText(QString& text)
 void PDFCreateFreeTextTool::onRectanglePicked(PDFInteger pageIndex, QRectF pageRectangle)
 {
     QString text;
-    if (!configureFreeText(text))
+    if (!configureFreeText(getProxy()->getWidget(), text, m_style, m_autoResizeToContents))
     {
         return;
     }
@@ -520,6 +520,195 @@ void PDFCreateFreeTextTool::onRectanglePicked(PDFInteger pageIndex, QRectF pageR
     }
 
     setActive(false);
+}
+
+PDFCreateCalloutTool::PDFCreateCalloutTool(PDFDrawWidgetProxy* proxy, PDFToolManager* toolManager, QAction* action, QObject* parent) :
+    BaseClass(proxy, action, parent),
+    m_toolManager(toolManager),
+    m_pickTool(nullptr),
+    m_styleManager(nullptr)
+{
+    m_pickTool = new PDFPickTool(proxy, PDFPickTool::Mode::Points, this);
+    m_pickTool->setSnapToAnnotations(true);
+    m_pickTool->setDrawSelectionRectangle(false);
+    addTool(m_pickTool);
+    connect(m_pickTool, &PDFPickTool::pointPicked, this, &PDFCreateCalloutTool::onPointPicked);
+
+    PDFAnnotationStyle defaultStyle;
+    defaultStyle.strokeColor = Qt::red;
+    defaultStyle.fillColor = QColor();
+    defaultStyle.penWidth = 1.0;
+
+    m_styleManager = new PDFAnnotationStyleManager(this,
+                                                   PDFAnnotationStyleWidget::StrokeColor | PDFAnnotationStyleWidget::FillColor | PDFAnnotationStyleWidget::PenWidth,
+                                                   defaultStyle,
+                                                   PDFAnnotationStyleSettings::STYLE_CALLOUT);
+    connect(m_styleManager, &PDFAnnotationStyleManager::styleChanged, this, &PDFCreateCalloutTool::onStyleChanged);
+
+    m_textStyle.textColor = Qt::red;
+
+    updateActions();
+}
+
+void PDFCreateCalloutTool::setActiveImpl(bool active)
+{
+    BaseClass::setActiveImpl(active);
+
+    if (active)
+    {
+        Q_EMIT messageDisplayRequest(tr("Click on the place, where the arrow points, then click on the place of the text box."), 25000);
+        m_styleManager->showStyleWindow(getProxy()->getWidget());
+    }
+    else
+    {
+        m_styleManager->closeStyleWindow();
+    }
+}
+
+void PDFCreateCalloutTool::onStyleChanged(const PDFAnnotationStyle& style)
+{
+    Q_UNUSED(style);
+    Q_EMIT getProxy()->repaintNeeded();
+}
+
+QRectF PDFCreateCalloutTool::getCalloutTextRectangle(const QPointF& tip, const QPointF& point, const QSizeF& size)
+{
+    const QPointF direction = point - tip;
+    const PDFReal width = size.width();
+    const PDFReal height = size.height();
+
+    if (qAbs(direction.x()) >= qAbs(direction.y()))
+    {
+        // Leader is attached to the middle of the left or the right edge
+        const PDFReal left = direction.x() >= 0.0 ? point.x() : point.x() - width;
+        return QRectF(left, point.y() - height * 0.5, width, height);
+    }
+
+    // Leader is attached to the middle of the top or the bottom edge
+    const PDFReal bottom = direction.y() >= 0.0 ? point.y() : point.y() - height;
+    return QRectF(point.x() - width * 0.5, bottom, width, height);
+}
+
+PDFObjectReference PDFCreateCalloutTool::createCallout(PDFDocumentBuilder* builder,
+                                                       PDFObjectReference page,
+                                                       const QPointF& tip,
+                                                       const QRectF& textRectangle,
+                                                       const QString& text,
+                                                       const PDFFreeTextStyle& textStyle,
+                                                       const PDFAnnotationStyle& style,
+                                                       bool autoResizeToContents)
+{
+    const QString author = PDFAuthorSettings::getAuthorName();
+    // The text of a callout is drawn with a padding from the border of the text box
+    const PDFReal padding = qMax(style.penWidth, PDFReal(0.0)) * 0.5 + 3.0;
+    const PDFObjectReference annotation = builder->createAnnotationFreeText(page, textRectangle, author, QString(), text, textStyle, autoResizeToContents, padding);
+
+    PDFObjectFactory factory;
+    factory.beginDictionary();
+    factory.beginDictionaryItem("C");
+    factory << WrapAnnotationColor(style.strokeColor.isValid() ? style.strokeColor : QColor(Qt::red));
+    factory.endDictionaryItem();
+    factory.beginDictionaryItem("BS");
+    factory.beginDictionary();
+    factory.beginDictionaryItem("W");
+    factory << qMax(style.penWidth, PDFReal(0.0));
+    factory.endDictionaryItem();
+    factory.beginDictionaryItem("S");
+    factory << WrapName("S");
+    factory.endDictionaryItem();
+    factory.endDictionary();
+    factory.endDictionaryItem();
+    if (style.fillColor.isValid())
+    {
+        factory.beginDictionaryItem("IC");
+        factory << WrapAnnotationColor(style.fillColor);
+        factory.endDictionaryItem();
+    }
+    factory.endDictionary();
+    builder->mergeTo(annotation, factory.takeObject());
+
+    // The leader goes from the tip to the nearest point of the text box
+    PDFAnnotationManipulator::addFreeTextLeader(builder, annotation, tip);
+    builder->updateAnnotationAppearanceStreams(annotation);
+    return annotation;
+}
+
+void PDFCreateCalloutTool::onPointPicked(PDFInteger pageIndex, QPointF pagePoint)
+{
+    const std::vector<QPointF>& pickedPoints = m_pickTool->getPickedPoints();
+    if (pickedPoints.size() < 2)
+    {
+        return;
+    }
+
+    const QPointF tip = pickedPoints.front();
+    const QPointF point = pagePoint;
+    m_pickTool->resetTool();
+
+    QString text;
+    if (!PDFCreateFreeTextTool::configureFreeText(getProxy()->getWidget(), text, m_textStyle, m_autoResizeToContents))
+    {
+        return;
+    }
+
+    const QRectF textRectangle = getCalloutTextRectangle(tip, point, QSizeF(120.0, 30.0));
+
+    PDFDocumentModifier modifier(getDocument());
+    PDFObjectReference page = getDocument()->getCatalog()->getPage(pageIndex)->getPageReference();
+    createCallout(modifier.getBuilder(), page, tip, textRectangle, text, m_textStyle, m_styleManager->getStyle(), m_autoResizeToContents);
+    modifier.markAnnotationsChanged();
+
+    if (modifier.finalize())
+    {
+        Q_EMIT m_toolManager->documentModified(PDFModifiedDocument(modifier.getDocument(), nullptr, modifier.getFlags()));
+    }
+
+    setActive(false);
+}
+
+void PDFCreateCalloutTool::drawPage(QPainter* painter,
+                                    PDFInteger pageIndex,
+                                    const PDFPrecompiledPage* compiledPage,
+                                    PDFTextLayoutGetter& layoutGetter,
+                                    const QTransform& pagePointToDevicePointMatrix,
+                                    const PDFColorConvertor& convertor,
+                                    QList<PDFRenderError>& errors) const
+{
+    BaseClass::drawPage(painter, pageIndex, compiledPage, layoutGetter, pagePointToDevicePointMatrix, convertor, errors);
+
+    if (pageIndex != m_pickTool->getPageIndex())
+    {
+        return;
+    }
+
+    const std::vector<QPointF>& points = m_pickTool->getPickedPoints();
+    if (points.empty())
+    {
+        return;
+    }
+
+    const QPointF tip = points.front();
+    const QPointF mousePoint = pagePointToDevicePointMatrix.inverted().map(m_pickTool->getSnappedPoint());
+
+    painter->save();
+    painter->setWorldTransform(QTransform(pagePointToDevicePointMatrix), true);
+
+    PDFColorConvertor annotationConvertor = convertor;
+    PDFRenderer::applyFeaturesToAnnotationColorConvertor(getProxy()->getFeatures(), annotationConvertor);
+
+    const PDFAnnotationStyle& style = m_styleManager->getStyle();
+    QPen pen = annotationConvertor.convert(QPen(style.strokeColor), false, false);
+    pen.setWidthF(style.penWidth);
+    pen.setCosmetic(qFuzzyIsNull(style.penWidth));
+    painter->setPen(pen);
+    painter->setBrush(annotationConvertor.convert(getAnnotationFillBrush(style), false, false));
+    painter->setRenderHint(QPainter::Antialiasing);
+
+    // Preview of the leader and of the text box
+    const QRectF textRectangle = getCalloutTextRectangle(tip, mousePoint, QSizeF(120.0, 30.0));
+    painter->drawLine(tip, PDFFreeTextAnnotation::getLeaderAttachPoint(textRectangle, tip));
+    painter->drawRect(textRectangle);
+    painter->restore();
 }
 
 PDFCreateAnnotationTool::PDFCreateAnnotationTool(PDFDrawWidgetProxy* proxy, QAction* action, QObject* parent) :

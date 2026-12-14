@@ -83,6 +83,16 @@ PDFAnnotationBorder PDFAnnotationBorder::parseBS(const PDFObjectStorage* storage
         };
 
         result.m_style = loader.readEnumByName(dictionary->get("S"), styles.begin(), styles.end(), Style::Solid);
+
+        if (result.m_style == Style::Dashed)
+        {
+            // Default dash array of the dashed border style is [3]
+            result.m_dashPattern = loader.readNumberArrayFromDictionary(dictionary, "D", { 3.0 });
+            if (result.m_dashPattern.empty())
+            {
+                result.m_dashPattern = { 3.0 };
+            }
+        }
     }
 
     return result;
@@ -106,6 +116,71 @@ PDFAnnotationBorderEffect PDFAnnotationBorderEffect::parse(const PDFObjectStorag
     }
 
     return result;
+}
+
+PDFReal PDFAnnotationBorderEffect::getCloudyRadius(PDFReal lineWidth) const
+{
+    return getCloudyRadius(m_intensity, lineWidth);
+}
+
+PDFReal PDFAnnotationBorderEffect::getCloudyRadius(PDFReal intensity, PDFReal lineWidth)
+{
+    // Intensity is in the range [0, 2], intensity 0 is a cloud with the smallest bumps
+    return 3.0 + 3.0 * qBound(0.0, intensity, 2.0) + 0.5 * qMax(lineWidth, 0.0);
+}
+
+QPainterPath PDFAnnotationBorderEffect::createCloudyPath(const QRectF& rectangle, PDFReal radius)
+{
+    QPainterPath path;
+
+    const QRectF normalizedRectangle = rectangle.normalized();
+    radius = qMin(radius, qMin(normalizedRectangle.width(), normalizedRectangle.height()) * 0.25);
+    if (radius <= 0.0 || !normalizedRectangle.isValid())
+    {
+        path.addRect(normalizedRectangle);
+        return path;
+    }
+
+    // Bumps are semicircles placed along the edges of the inner rectangle, they
+    // bulge outwards, the farthest point of a bump touches the outer rectangle.
+    const QRectF innerRectangle = normalizedRectangle.adjusted(radius, radius, -radius, -radius);
+    const QPointF center = innerRectangle.center();
+    const std::array<QPointF, 5> corners = { innerRectangle.topLeft(), innerRectangle.topRight(), innerRectangle.bottomRight(), innerRectangle.bottomLeft(), innerRectangle.topLeft() };
+
+    path.moveTo(corners.front());
+    for (size_t i = 0; i + 1 < corners.size(); ++i)
+    {
+        const QPointF start = corners[i];
+        const QPointF end = corners[i + 1];
+        const QLineF edge(start, end);
+        const PDFReal length = edge.length();
+        if (qFuzzyIsNull(length))
+        {
+            continue;
+        }
+
+        const int bumpCount = qMax(1, qCeil(length / (1.6 * radius)));
+        const QPointF step = (end - start) / bumpCount;
+        const PDFReal bumpRadius = length / bumpCount * 0.5;
+
+        for (int bump = 0; bump < bumpCount; ++bump)
+        {
+            const QPointF bumpStart = start + step * bump;
+            const QPointF bumpCenter = bumpStart + step * 0.5;
+
+            // Angles of QPainterPath::arcTo are measured with the y axis pointing down
+            const PDFReal startAngle = qRadiansToDegrees(std::atan2(-(bumpStart.y() - bumpCenter.y()), bumpStart.x() - bumpCenter.x()));
+            const PDFReal middleAngle = qDegreesToRadians(startAngle + 90.0);
+            const QPointF middle = bumpCenter + QPointF(std::cos(middleAngle), -std::sin(middleAngle)) * bumpRadius;
+            const QPointF outwards = bumpCenter - center;
+            const PDFReal sweepAngle = QPointF::dotProduct(middle - bumpCenter, outwards) >= 0.0 ? 180.0 : -180.0;
+
+            path.arcTo(QRectF(bumpCenter - QPointF(bumpRadius, bumpRadius), QSizeF(2.0 * bumpRadius, 2.0 * bumpRadius)), startAngle, sweepAngle);
+        }
+    }
+
+    path.closeSubpath();
+    return path;
 }
 
 PDFAppeareanceStreams PDFAppeareanceStreams::parse(const PDFObjectStorage* storage, PDFObject object)
@@ -553,6 +628,14 @@ PDFAnnotationPtr PDFAnnotation::parse(const PDFObjectStorage* storage, PDFObject
         freeTextAnnotation->m_calloutLine = PDFAnnotationCalloutLine::parse(storage, dictionary->get("CL"));
         freeTextAnnotation->m_intent = loader.readEnumByName(dictionary->get("IT"), intents.begin(), intents.end(), PDFFreeTextAnnotation::Intent::None);
         freeTextAnnotation->m_effect = PDFAnnotationBorderEffect::parse(storage, dictionary->get("BE"));
+        freeTextAnnotation->m_interiorColor = loader.readNumberArrayFromDictionary(dictionary, "IC");
+
+        // Additional leaders of a callout (pairs of coordinates of their tips)
+        const std::vector<PDFReal> leaderTips = loader.readNumberArrayFromDictionary(dictionary, "PDF4QT_Leaders");
+        for (size_t i = 0; i + 1 < leaderTips.size(); i += 2)
+        {
+            freeTextAnnotation->m_leaderTips.emplace_back(leaderTips[i], leaderTips[i + 1]);
+        }
 
         std::vector<PDFReal> differenceRectangle = loader.readNumberArrayFromDictionary(dictionary, "RD");
         if (differenceRectangle.size() == 4)
@@ -569,6 +652,16 @@ PDFAnnotationPtr PDFAnnotation::parse(const PDFObjectStorage* storage, PDFObject
         {
             freeTextAnnotation->m_startLineEnding = convertNameToLineEnding(lineEndings[0]);
             freeTextAnnotation->m_endLineEnding = convertNameToLineEnding(lineEndings[1]);
+        }
+        else
+        {
+            // PDF 2.0, 12.5.6.6: the line ending of a free text annotation is a single name,
+            // it is applied to the start point of the callout line (its tip)
+            const PDFObject& lineEndingObject = storage->getObject(dictionary->get("LE"));
+            if (lineEndingObject.isName())
+            {
+                freeTextAnnotation->m_startLineEnding = convertNameToLineEnding(lineEndingObject.getString());
+            }
         }
     }
     else if (subtype == "Line")
@@ -1980,7 +2073,11 @@ void PDFSimpleGeometryAnnotation::draw(AnnotationDrawParameters& parameters) con
             const PDFReal vCornerRadius = border.getVerticalCornerRadius();
             const bool isRounded = !qFuzzyIsNull(hCornerRadius) || !qFuzzyIsNull(vCornerRadius);
 
-            if (isRounded)
+            if (getBorderEffect().isCloudy())
+            {
+                painter.drawPath(PDFAnnotationBorderEffect::createCloudyPath(getRectangle(), getBorderEffect().getCloudyRadius(border.getWidth())));
+            }
+            else if (isRounded)
             {
                 painter.drawRoundedRect(getRectangle(), hCornerRadius, vCornerRadius, Qt::AbsoluteSize);
             }
@@ -2979,7 +3076,44 @@ void PDFFreeTextAnnotation::draw(AnnotationDrawParameters& parameters) const
         textRect = getRectangle();
     }
 
-    painter.drawRect(textRect);
+    // Additional leaders start at the text box and point to their tips
+    for (const QPointF& tip : getLeaderTips())
+    {
+        QPainterPath boundingPath;
+        QLineF line(tip, getLeaderAttachPoint(textRect, tip));
+        const PDFReal lineEndingSize = qMin(painter.pen().widthF() * 5.0, line.length() * 0.5);
+        drawLine(LineGeometryInfo::create(line), painter, lineEndingSize,
+                 getStartLineEnding(), AnnotationLineEnding::None, boundingPath,
+                 QPointF(), QString(), true);
+    }
+
+    if (getBorderEffect().isCloudy())
+    {
+        const PDFReal radius = getBorderEffect().getCloudyRadius(getBorder().getWidth());
+        painter.drawPath(PDFAnnotationBorderEffect::createCloudyPath(textRect, radius));
+
+        // Text doesn't overlap the bumps of the cloud
+        const QRectF innerTextRect = textRect.adjusted(radius, radius, -radius, -radius);
+        if (innerTextRect.isValid())
+        {
+            textRect = innerTextRect;
+        }
+    }
+    else
+    {
+        painter.drawRect(textRect);
+    }
+
+    // Text of a callout doesn't touch the border of its text box
+    if (calloutLine.isValid() || !getLeaderTips().empty())
+    {
+        const PDFReal padding = getBorder().getWidth() * 0.5 + 2.0;
+        const QRectF paddedTextRect = textRect.adjusted(padding, padding, -padding, -padding);
+        if (paddedTextRect.isValid())
+        {
+            textRect = paddedTextRect;
+        }
+    }
 
     // Draw text
     PDFAnnotationDefaultAppearance defaultAppearance = PDFAnnotationDefaultAppearance::parse(getDefaultAppearance());
@@ -3017,6 +3151,32 @@ void PDFFreeTextAnnotation::draw(AnnotationDrawParameters& parameters) const
     painter.translate(textRect.left(), textRect.bottom());
     painter.scale(1.0, -1.0);
     painter.drawText(QRectF(QPointF(0, 0), textRect.size()), getContents(), option);
+}
+
+QColor PDFFreeTextAnnotation::getFillColor() const
+{
+    return getFillColorFromAnnotationColor(getInteriorColor(), getFillOpacity());
+}
+
+QPointF PDFFreeTextAnnotation::getLeaderAttachPoint(const QRectF& textRectangle, const QPointF& tip)
+{
+    const QRectF rectangle = textRectangle.normalized();
+    const QPointF center = rectangle.center();
+    const QPointF direction = tip - center;
+
+    // The leader starts at the middle of the edge, towards which the tip lies. A tip
+    // directly above or below the text box uses the top or the bottom edge, a tip
+    // directly aside uses the left or the right edge, otherwise the direction decides.
+    const bool isBesideHorizontally = tip.x() >= rectangle.left() && tip.x() <= rectangle.right();
+    const bool isBesideVertically = tip.y() >= rectangle.top() && tip.y() <= rectangle.bottom();
+    const bool useSideEdge = isBesideHorizontally ? false : (isBesideVertically || qAbs(direction.x()) >= qAbs(direction.y()));
+
+    if (useSideEdge)
+    {
+        return QPointF(direction.x() < 0.0 ? rectangle.left() : rectangle.right(), center.y());
+    }
+
+    return QPointF(center.x(), direction.y() < 0.0 ? rectangle.top() : rectangle.bottom());
 }
 
 void PDFCaretAnnotation::draw(AnnotationDrawParameters& parameters) const

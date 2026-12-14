@@ -171,6 +171,7 @@ public:
         CreateHyperlinkToThisPDFXYZInheritZoom,
         InsertPageNumbers,
         CreateInlineText,
+        CreateCallout,
         CreateStraightLine,
         CreatePolyline,
         CreateRectangle,

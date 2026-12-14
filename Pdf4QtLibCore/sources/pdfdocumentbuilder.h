@@ -1662,6 +1662,17 @@ public:
     static QByteArray normalizeFreeTextFontName(QString fontName);
     static QString decodeFreeTextFontName(QByteArray fontName);
     static QByteArray createFreeTextDefaultAppearance(const PDFFreeTextStyle& style);
+
+    /// Returns the rectangle of a free text enlarged, so the text fits into it
+    /// (the rectangle is never shrunk, its position is kept).
+    /// \param rectangle Rectangle of the text
+    /// \param contents Text
+    /// \param style Style of the text
+    /// \param padding Padding between the text and the edges of the rectangle
+    QRectF resizeFreeTextRectangleToContents(QRectF rectangle,
+                                             const QString& contents,
+                                             const PDFFreeTextStyle& style,
+                                             PDFReal padding) const;
     static PDFAnnotationDefaultAppearance getDefaultFreeTextAppearance(const PDFDictionary* dictionary);
     static QColor readColorFromPDFObject(const PDFObjectStorage* storage, PDFObject object, QColor defaultColor = Qt::black);
     static PDFObject createPDFColor(const QColor& color);
@@ -1681,11 +1692,6 @@ private:
     PDFFreeTextStyle createDefaultFreeTextStyle(TextAlignment alignment) const;
     bool updateHighlightAnnotationAppearanceStream(PDFObjectReference annotationReference,
                                                    const PDFHighlightAnnotation* annotation);
-    QRectF resizeFreeTextRectangleToContents(QRectF rectangle,
-                                             const QString& contents,
-                                             const PDFFreeTextStyle& style,
-                                             PDFReal padding) const;
-
     QRectF getPopupWindowRect(const QRectF& rectangle) const;
     QString getProducerString() const;
     PDFObjectReference getPageTreeRoot() const;

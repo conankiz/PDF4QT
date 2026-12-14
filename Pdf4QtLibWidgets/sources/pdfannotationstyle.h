@@ -71,6 +71,7 @@ public:
     static constexpr QLatin1String STYLE_REDACT = QLatin1String("Redact");
     static constexpr QLatin1String STYLE_SHAPE = QLatin1String("Shape");
     static constexpr QLatin1String STYLE_FREEHAND = QLatin1String("Freehand");
+    static constexpr QLatin1String STYLE_CALLOUT = QLatin1String("Callout");
 
     /// Returns the style stored for the given style id. If no style has been
     /// stored yet, then \p defaultStyle is returned.

@@ -1175,7 +1175,23 @@ void PDFBLPaintEngine::drawPathImpl(const QPainterPath& path, bool enableStroke,
 
     if (isStrokeActive() && enableStroke)
     {
-        blcompat::stroke_path(*m_blContext, blPath);
+        if (m_currentPen.style() != Qt::SolidLine && !m_currentPen.isCosmetic())
+        {
+            // Jakub Melka: the stroker of Blend2D doesn't draw dashes, the dash
+            // array of the stroke options is ignored. Dashed line is converted to
+            // its outline by Qt (dash pattern is in units of the pen width) and filled.
+            QPainterPathStroker stroker(m_currentPen);
+            QPainterPath strokedPath = stroker.createStroke(path);
+
+            m_blContext->save();
+            setBLBrush(m_blContext.value(), m_currentPen.brush());
+            blcompat::fill_path(*m_blContext, getBLPath(strokedPath));
+            m_blContext->restore();
+        }
+        else
+        {
+            blcompat::stroke_path(*m_blContext, blPath);
+        }
     }
 }
 

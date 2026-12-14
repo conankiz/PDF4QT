@@ -325,6 +325,15 @@ public:
     /// \returns true, if the annotation has been modified
     bool removeAnnotationCalloutLine(PDFObjectReference annotation);
 
+    /// Adds a leader (an arrow pointing to \p tip) to a free text annotation. The first
+    /// leader is the callout line, the next ones are the additional leaders of the callout.
+    /// \returns true, if the annotation has been modified
+    bool addAnnotationLeader(PDFObjectReference annotation, const QPointF& tip);
+
+    /// Removes a leader of a free text annotation (see PDFAnnotationManipulator::getFreeTextLeaders)
+    /// \returns true, if the annotation has been modified
+    bool removeAnnotationLeader(PDFObjectReference annotation, size_t index);
+
     /// Removes a part of the annotation (a marked region of a text markup, a stroke of an ink)
     /// \returns true, if the annotation has been modified
     bool removeAnnotationPart(PDFObjectReference annotation, size_t index);
@@ -381,6 +390,66 @@ public:
     /// Sets the width of the border (line) of the selected annotations, which have a border
     void setSelectedAnnotationsBorderWidth(PDFReal width);
 
+    /// Style of the line (border) of an annotation
+    enum class LineStyle
+    {
+        Solid,
+        Dashed1,
+        Dashed2,
+        Dashed3,
+        Dashed4,
+        Dashed5,
+        Dashed6,
+        Cloud
+    };
+
+    /// Style of the selected annotation, as it is shown in the properties of the selection
+    struct SelectionStyle
+    {
+        bool isValid = false;       ///< An annotation is selected
+        AnnotationType type = AnnotationType::Invalid;
+        bool hasBorder = false;     ///< Annotation is drawn by a line
+        bool hasFill = false;       ///< Annotation can have an interior color
+        bool hasLineEnding = false; ///< Annotation can have a line ending (arrow)
+        bool hasCloud = false;      ///< Annotation can have a cloudy border
+        bool hasText = false;       ///< Annotation is a free text with its own font
+        QColor lineColor;
+        QColor fillColor;           ///< Invalid, if the interior is not filled
+        PDFReal opacity = 1.0;
+        PDFReal width = 1.0;
+        LineStyle lineStyle = LineStyle::Solid;
+        AnnotationLineEnding lineEnding = AnnotationLineEnding::None;
+        QString fontFamily;
+        PDFReal fontSize = 10.0;
+        QColor textColor;
+    };
+
+    /// Returns style of the first selected annotation
+    SelectionStyle getSelectionStyle() const;
+
+    /// Sets the line style (solid, dashed or cloud) of the selected annotations
+    void setSelectedAnnotationsLineStyle(LineStyle style);
+
+    /// Sets the interior (fill) color of the selected annotations,
+    /// invalid color removes the interior color.
+    void setSelectedAnnotationsFillColor(const QColor& color);
+
+    /// Sets the line ending (arrow) of the selected annotations. It is the ending at the tip
+    /// of the leaders of a callout, or the ending of the end point of a line.
+    void setSelectedAnnotationsLineEnding(AnnotationLineEnding lineEnding);
+
+    /// Sets the font of the selected free text annotations
+    /// \param fontFamily Font family, empty string keeps the current font
+    /// \param fontSize Font size, zero or negative value keeps the current size
+    /// \param textColor Color of the text, invalid color keeps the current color
+    void setSelectedAnnotationsTextStyle(const QString& fontFamily, PDFReal fontSize, const QColor& textColor);
+
+    /// Returns dash pattern of the line style (empty for solid and cloud)
+    static std::vector<PDFReal> getLineStyleDashPattern(LineStyle style);
+
+    /// Returns line style of the annotation
+    static LineStyle getAnnotationLineStyle(const PDFAnnotation* annotation);
+
     /// Returns the index of the point of the selected annotation,
     /// which is edited from the keyboard, or -1
     int getActivePoint() const { return m_activePoint; }
@@ -412,6 +481,10 @@ signals:
     void actionTriggered(const PDFAction* action);
     void documentModified(PDFModifiedDocument document);
     void selectionChanged();
+
+    /// Annotations of the document have been changed, while some annotations are
+    /// selected - the properties of the selected annotations may have changed.
+    void selectedAnnotationsModified();
 
 private:
     /// Selected annotation
@@ -481,6 +554,7 @@ private:
         PDFObjectReference pointAnnotation; ///< Annotation, whose point is dragged
         std::vector<QPointF> previewPoints; ///< Points of the annotation with the dragged point (page coordinates)
         bool isPreviewClosed = false;   ///< Preview points form a closed shape
+        size_t previewLeaderTipCount = 0; ///< Count of the tips of the additional leaders of a callout (the last preview points)
         bool isPreviewQuadEnds = false; ///< Preview points are the ends of the marked regions
         std::vector<size_t> previewStrokeSizes; ///< Preview points are the points of the strokes of an ink
         std::vector<QPointF> partPoints;    ///< Points of the drawn part (page coordinates) - the stroke, or the start and the end of the marked text
@@ -629,6 +703,14 @@ private:
     /// it has modified the annotation.
     void modifySelectedAnnotations(const std::function<bool(PDFDocumentBuilder*, const PageAnnotation&)>& function);
 
+    /// Changes the text box of a free text annotation. The callout line, which
+    /// was attached to the old text box, is attached to the new one.
+    /// \param builder Builder
+    /// \param annotation Free text annotation (before the change)
+    /// \param textRectangle Old text box
+    /// \param newTextRectangle New text box
+    static void setFreeTextBox(PDFDocumentBuilder* builder, const PDFAnnotation* annotation, const QRectF& textRectangle, const QRectF& newTextRectangle);
+
     /// Applies a translation to each selected annotation of the pages. The function returns
     /// the translation (in device coordinates) for the annotation from its displayed
     /// rectangle, the frame of the selection on the page and the index of the annotation.
@@ -732,6 +814,10 @@ private:
     /// \param devicePosition Device position
     /// \param[out] pagePosition Nearest position on the segment in the page coordinates
     int hitTestSegment(const PointEditInfo& info, const QTransform& pageToDevice, const QPointF& devicePosition, QPointF* pagePosition) const;
+
+    /// Returns the index of the leader of a free text annotation (callout) near to the
+    /// position of the widget, or -1 (see PDFAnnotationManipulator::getFreeTextLeaders)
+    int hitTestLeader(const PageAnnotation& pageAnnotation, PDFInteger pageIndex, const QPoint& widgetPosition) const;
 
     /// Starts dragging of the point handle at the device position
     bool beginPointInteraction(const QPoint& devicePosition);

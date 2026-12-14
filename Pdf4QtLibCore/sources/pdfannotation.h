@@ -192,6 +192,26 @@ public:
     /// \param object Border effect object
     static PDFAnnotationBorderEffect parse(const PDFObjectStorage* storage, PDFObject object);
 
+    Effect getEffect() const { return m_effect; }
+    PDFReal getIntensity() const { return m_intensity; }
+    bool isCloudy() const { return m_effect == Effect::Cloudy; }
+
+    /// Returns the radius of the bumps of a cloudy border
+    /// \param lineWidth Width of the border line
+    PDFReal getCloudyRadius(PDFReal lineWidth) const;
+
+    /// Returns radius of the bumps of a cloudy border of the given intensity
+    /// \param intensity Intensity of the cloudy border (0 - 2)
+    /// \param lineWidth Width of the line of the border
+    static PDFReal getCloudyRadius(PDFReal intensity, PDFReal lineWidth);
+
+    /// Creates the path of a cloudy border (semicircular bumps along the edges) of
+    /// the given rectangle. The bumps lie inside of the rectangle, they touch its
+    /// edges, so the drawn border doesn't exceed the rectangle of the annotation.
+    /// \param rectangle Rectangle, whose border is drawn
+    /// \param radius Radius of the bumps
+    static QPainterPath createCloudyPath(const QRectF& rectangle, PDFReal radius);
+
 private:
     Effect m_effect = Effect::None;
     PDFReal m_intensity = 0.0;
@@ -910,6 +930,20 @@ public:
     const PDFAnnotationBorderEffect& getBorderEffect() const { return m_effect; }
     AnnotationLineEnding getStartLineEnding() const { return m_startLineEnding; }
     AnnotationLineEnding getEndLineEnding() const { return m_endLineEnding; }
+    const std::vector<PDFReal>& getInteriorColor() const { return m_interiorColor; }
+    virtual QColor getFillColor() const override;
+
+    /// Returns the tips of the additional leaders of a callout. The callout line (CL) is
+    /// the first leader, the other leaders are stored in the entry PDF4QT_Leaders (array
+    /// of the coordinates of the tips). They are straight lines from the text box to the
+    /// tip, they are drawn into the appearance stream, so other viewers display them too.
+    const std::vector<QPointF>& getLeaderTips() const { return m_leaderTips; }
+
+    /// Returns the point of the text box, at which a leader pointing to \p tip starts -
+    /// the middle of the edge of the text box, which faces the tip.
+    /// \param textRectangle Text box
+    /// \param tip Tip of the leader
+    static QPointF getLeaderAttachPoint(const QRectF& textRectangle, const QPointF& tip);
 
 private:
     friend PDFAnnotationPtr PDFAnnotation::parse(const PDFObjectStorage* storage, PDFObjectReference reference);
@@ -918,6 +952,8 @@ private:
     Justification m_justification = Justification::Left;
     QString m_defaultStyleString;
     PDFAnnotationCalloutLine m_calloutLine;
+    std::vector<QPointF> m_leaderTips;
+    std::vector<PDFReal> m_interiorColor;
     Intent m_intent = Intent::None;
     QRectF m_textRectangle;
     PDFAnnotationBorderEffect m_effect;
