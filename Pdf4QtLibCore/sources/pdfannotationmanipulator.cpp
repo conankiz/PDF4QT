@@ -654,6 +654,7 @@ bool PDFAnnotationManipulator::transformAnnotation(PDFDocumentBuilder* builder,
         if (isBoxTransformedExactly(parsedAnnotation->getType(), transform))
         {
             transformPointArray(modifiedDictionary, storage, "CL", transform);
+            transformPointArray(modifiedDictionary, storage, "PDF4QT_Leaders", transform);
             newRectangle = transform.mapRect(rectangle);
             transformRectangleDifferences(modifiedDictionary, storage, rectangle, newRectangle, transform);
             regenerateAppearance = !isTranslation;
@@ -721,6 +722,7 @@ QRectF PDFAnnotationManipulator::getFreeTextRectangle(const PDFObjectStorage* st
 QRectF PDFAnnotationManipulator::setFreeTextGeometry(PDFDictionaryBuilder& dictionary,
                                                      const QRectF& textRectangle,
                                                      const std::vector<QPointF>& calloutLine,
+                                                     const std::vector<QPointF>& leaderTips,
                                                      PDFReal margin)
 {
     std::vector<PDFReal> numbers;
@@ -731,9 +733,27 @@ QRectF PDFAnnotationManipulator::setFreeTextGeometry(PDFDictionaryBuilder& dicti
         numbers.push_back(point.y());
     }
 
+    std::vector<PDFReal> tipNumbers;
+    tipNumbers.reserve(leaderTips.size() * 2);
+    for (const QPointF& tip : leaderTips)
+    {
+        tipNumbers.push_back(tip.x());
+        tipNumbers.push_back(tip.y());
+    }
+
     // The margin is a space for the line ending
-    const QRectF rectangle = textRectangle.united(getPointsBoundingRectangle(calloutLine).adjusted(-margin, -margin, margin, margin));
+    std::vector<QPointF> allPoints = calloutLine;
+    allPoints.insert(allPoints.end(), leaderTips.cbegin(), leaderTips.cend());
+    const QRectF rectangle = textRectangle.united(getPointsBoundingRectangle(allPoints).adjusted(-margin, -margin, margin, margin));
     dictionary.setEntry(PDFInplaceOrMemoryString("CL"), createNumberArray(numbers));
+    if (tipNumbers.empty())
+    {
+        dictionary.removeEntry("PDF4QT_Leaders");
+    }
+    else
+    {
+        dictionary.setEntry(PDFInplaceOrMemoryString("PDF4QT_Leaders"), createNumberArray(tipNumbers));
+    }
     dictionary.setEntry(PDFInplaceOrMemoryString("RD"), createNumberArray({ textRectangle.left() - rectangle.left(),
                                                                              textRectangle.top() - rectangle.top(),
                                                                              rectangle.right() - textRectangle.right(),
@@ -761,6 +781,15 @@ QRectF PDFAnnotationManipulator::moveBox(PDFDictionaryBuilder& dictionary,
     const QRectF textRectangle = getFreeTextRectangle(storage, dictionary.getDictionary(), rectangle);
     const QPointF offset = transform.map(textRectangle.center()) - textRectangle.center();
 
+    // Tips of the additional leaders point to places on the page too
+    const size_t calloutLineSize = calloutLine.points.size() - calloutLine.leaderTipCount;
+    std::vector<QPointF> leaderTips(std::next(calloutLine.points.cbegin(), calloutLineSize), calloutLine.points.cend());
+    calloutLine.points.resize(calloutLineSize);
+    for (QPointF& tip : leaderTips)
+    {
+        tip = transform.map(tip);
+    }
+
     calloutLine.points.front() = transform.map(calloutLine.points.front());
     for (size_t i = 1; i < calloutLine.points.size(); ++i)
     {
@@ -769,7 +798,7 @@ QRectF PDFAnnotationManipulator::moveBox(PDFDictionaryBuilder& dictionary,
 
     *regenerateAppearance = true;
     const PDFReal margin = std::max(1.0, annotation->getBorder().getWidth()) * 5.0;
-    return setFreeTextGeometry(dictionary, textRectangle.translated(offset), calloutLine.points, margin);
+    return setFreeTextGeometry(dictionary, textRectangle.translated(offset), calloutLine.points, leaderTips, margin);
 }
 
 QTransform PDFAnnotationManipulator::getEffectiveTransform(AnnotationType type, const QRectF& rectangle, const QTransform& transform)
@@ -917,8 +946,15 @@ PDFAnnotationManipulator::EditablePoints PDFAnnotationManipulator::getEditablePo
         }
 
         result.isCalloutLine = result.isValid();
-        result.minimalCount = 2;
-        result.maximalCount = 3;
+        if (result.isCalloutLine)
+        {
+            // Tips of the additional leaders follow the points of the callout line
+            const std::vector<QPointF>& leaderTips = freeTextAnnotation->getLeaderTips();
+            result.points.insert(result.points.end(), leaderTips.cbegin(), leaderTips.cend());
+            result.leaderTipCount = leaderTips.size();
+        }
+        result.minimalCount = 2 + result.leaderTipCount;
+        result.maximalCount = 3 + result.leaderTipCount;
     }
     else if (const PDFAnnotationQuadrilaterals* quadrilaterals = getQuadrilaterals(annotation))
     {
@@ -1136,7 +1172,9 @@ bool PDFAnnotationManipulator::setEditablePoints(PDFDocumentBuilder* builder, PD
     {
         // Jakub Melka: the text box must not move, when the callout line is changed
         const PDFReal margin = std::max(1.0, parsedAnnotation->getBorder().getWidth()) * 5.0;
-        newRectangle = setFreeTextGeometry(modifiedDictionary, getFreeTextRectangle(storage, dictionary, rectangle), points, margin);
+        const auto tipsBegin = std::prev(points.cend(), currentPoints.leaderTipCount);
+        newRectangle = setFreeTextGeometry(modifiedDictionary, getFreeTextRectangle(storage, dictionary, rectangle),
+                                           std::vector<QPointF>(points.cbegin(), tipsBegin), std::vector<QPointF>(tipsBegin, points.cend()), margin);
     }
     else
     {
@@ -2188,13 +2226,17 @@ bool PDFAnnotationManipulator::setFreeTextRectangle(PDFDocumentBuilder* builder,
         const QTransform textBoxTransform = QTransform::fromTranslate(-oldTextRectangle.left(), -oldTextRectangle.top()) *
                                             QTransform::fromScale(newTextRectangle.width() / oldTextRectangle.width(), newTextRectangle.height() / oldTextRectangle.height()) *
                                             QTransform::fromTranslate(newTextRectangle.left(), newTextRectangle.top());
+        // Tips of the additional leaders stay too, the leaders start at the text box
+        const size_t calloutLineSize = calloutLine.points.size() - calloutLine.leaderTipCount;
+        const std::vector<QPointF> leaderTips(std::next(calloutLine.points.cbegin(), calloutLineSize), calloutLine.points.cend());
+        calloutLine.points.resize(calloutLineSize);
         for (size_t i = 1; i < calloutLine.points.size(); ++i)
         {
             calloutLine.points[i] = textBoxTransform.map(calloutLine.points[i]);
         }
 
         const PDFReal margin = std::max(1.0, parsedAnnotation->getBorder().getWidth()) * 5.0;
-        newRectangle = setFreeTextGeometry(modifiedDictionary, newTextRectangle, calloutLine.points, margin);
+        newRectangle = setFreeTextGeometry(modifiedDictionary, newTextRectangle, calloutLine.points, leaderTips, margin);
     }
     else
     {
@@ -2234,12 +2276,15 @@ bool PDFAnnotationManipulator::setFreeTextCalloutLine(PDFDocumentBuilder* builde
         modifiedDictionary.removeEntry("CL");
         modifiedDictionary.removeEntry("RD");
         modifiedDictionary.removeEntry("LE");
+        modifiedDictionary.removeEntry("PDF4QT_Leaders");
         modifiedDictionary.setEntry(PDFInplaceOrMemoryString("IT"), PDFObject::createName("FreeText"));
     }
     else
     {
+        // Additional leaders are kept
+        const std::vector<QPointF>& leaderTips = static_cast<const PDFFreeTextAnnotation*>(parsedAnnotation.data())->getLeaderTips();
         const PDFReal margin = std::max(1.0, parsedAnnotation->getBorder().getWidth()) * 5.0;
-        newRectangle = setFreeTextGeometry(modifiedDictionary, textRectangle, calloutLine, margin);
+        newRectangle = setFreeTextGeometry(modifiedDictionary, textRectangle, calloutLine, leaderTips, margin);
         modifiedDictionary.setEntry(PDFInplaceOrMemoryString("IT"), PDFObject::createName("FreeTextCallout"));
 
         if (!dictionary->hasKey("LE"))
@@ -2253,6 +2298,114 @@ bool PDFAnnotationManipulator::setFreeTextCalloutLine(PDFDocumentBuilder* builde
         }
     }
 
+    modifiedDictionary.setEntry(PDFInplaceOrMemoryString("Rect"), createRectangle(newRectangle));
+    builder->setObject(annotation, PDFObject::createDictionary(std::move(modifiedDictionary)));
+    builder->updateAnnotationAppearanceStreams(annotation);
+    return true;
+}
+
+std::vector<QPolygonF> PDFAnnotationManipulator::getFreeTextLeaders(const PDFAnnotation* annotation)
+{
+    std::vector<QPolygonF> leaders;
+
+    const EditablePoints points = getEditablePoints(annotation);
+    if (!points.isCalloutLine)
+    {
+        return leaders;
+    }
+
+    const PDFFreeTextAnnotation* freeTextAnnotation = static_cast<const PDFFreeTextAnnotation*>(annotation);
+    QRectF textRectangle = freeTextAnnotation->getTextRectangle();
+    if (!textRectangle.isValid())
+    {
+        textRectangle = freeTextAnnotation->getRectangle();
+    }
+
+    const size_t calloutLineSize = points.points.size() - points.leaderTipCount;
+    leaders.emplace_back(QList<QPointF>(points.points.cbegin(), std::next(points.points.cbegin(), calloutLineSize)));
+    for (size_t i = calloutLineSize; i < points.points.size(); ++i)
+    {
+        const QPointF& tip = points.points[i];
+        leaders.emplace_back(QList<QPointF>({ tip, PDFFreeTextAnnotation::getLeaderAttachPoint(textRectangle, tip) }));
+    }
+
+    return leaders;
+}
+
+bool PDFAnnotationManipulator::addFreeTextLeader(PDFDocumentBuilder* builder, PDFObjectReference annotation, const QPointF& tip)
+{
+    const QRectF textRectangle = builder ? getFreeTextRectangle(builder->getStorage(), annotation) : QRectF();
+    if (!textRectangle.isValid())
+    {
+        return false;
+    }
+
+    const PDFAnnotationPtr parsedAnnotation = PDFAnnotation::parse(builder->getStorage(), annotation);
+    const EditablePoints points = getEditablePoints(parsedAnnotation.data());
+    if (!points.isCalloutLine)
+    {
+        // The first leader is the callout line
+        return setFreeTextCalloutLine(builder, annotation, { tip, PDFFreeTextAnnotation::getLeaderAttachPoint(textRectangle, tip) });
+    }
+
+    const auto tipsBegin = std::prev(points.points.cend(), points.leaderTipCount);
+    std::vector<QPointF> leaderTips(tipsBegin, points.points.cend());
+    leaderTips.push_back(tip);
+    return setLeaderPoints(builder, annotation, textRectangle, std::vector<QPointF>(points.points.cbegin(), tipsBegin), leaderTips);
+}
+
+bool PDFAnnotationManipulator::removeFreeTextLeader(PDFDocumentBuilder* builder, PDFObjectReference annotation, size_t index)
+{
+    const QRectF textRectangle = builder ? getFreeTextRectangle(builder->getStorage(), annotation) : QRectF();
+    if (!textRectangle.isValid())
+    {
+        return false;
+    }
+
+    const PDFAnnotationPtr parsedAnnotation = PDFAnnotation::parse(builder->getStorage(), annotation);
+    const EditablePoints points = getEditablePoints(parsedAnnotation.data());
+    if (!points.isCalloutLine || index > points.leaderTipCount)
+    {
+        return false;
+    }
+
+    const size_t calloutLineSize = points.points.size() - points.leaderTipCount;
+    std::vector<QPointF> calloutLine(points.points.cbegin(), std::next(points.points.cbegin(), calloutLineSize));
+    std::vector<QPointF> leaderTips(std::next(points.points.cbegin(), calloutLineSize), points.points.cend());
+
+    if (index > 0)
+    {
+        leaderTips.erase(std::next(leaderTips.begin(), index - 1));
+    }
+    else if (leaderTips.empty())
+    {
+        // The only leader is removed, the annotation is a plain text box again
+        return setFreeTextCalloutLine(builder, annotation, { });
+    }
+    else
+    {
+        // The first additional leader becomes the callout line
+        const QPointF tip = leaderTips.front();
+        leaderTips.erase(leaderTips.begin());
+        calloutLine = { tip, PDFFreeTextAnnotation::getLeaderAttachPoint(textRectangle, tip) };
+    }
+
+    return setLeaderPoints(builder, annotation, textRectangle, calloutLine, leaderTips);
+}
+
+bool PDFAnnotationManipulator::setLeaderPoints(PDFDocumentBuilder* builder,
+                                               PDFObjectReference annotation,
+                                               const QRectF& textRectangle,
+                                               const std::vector<QPointF>& calloutLine,
+                                               const std::vector<QPointF>& leaderTips)
+{
+    const PDFObjectStorage* storage = builder->getStorage();
+    const PDFDictionary* dictionary = storage->getDictionaryFromObject(storage->getObject(annotation));
+    const PDFAnnotationPtr parsedAnnotation = PDFAnnotation::parse(storage, annotation);
+
+    PDFDictionaryBuilder modifiedDictionary(*dictionary);
+    const PDFReal margin = std::max(1.0, parsedAnnotation->getBorder().getWidth()) * 5.0;
+    const QRectF newRectangle = setFreeTextGeometry(modifiedDictionary, textRectangle, calloutLine, leaderTips, margin);
     modifiedDictionary.setEntry(PDFInplaceOrMemoryString("Rect"), createRectangle(newRectangle));
     builder->setObject(annotation, PDFObject::createDictionary(std::move(modifiedDictionary)));
     builder->updateAnnotationAppearanceStreams(annotation);

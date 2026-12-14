@@ -214,6 +214,11 @@ void PDFWidgetAnnotationManager::setDocument(const PDFModifiedDocument& document
         {
             updateSelectionAfterDocumentChange();
         }
+
+        if (hasSelection())
+        {
+            Q_EMIT selectedAnnotationsModified();
+        }
     }
 }
 
@@ -575,6 +580,462 @@ void PDFWidgetAnnotationManager::setSelectedAnnotationsBorderWidth(PDFReal width
     });
 }
 
+std::vector<PDFReal> PDFWidgetAnnotationManager::getLineStyleDashPattern(LineStyle style)
+{
+    switch (style)
+    {
+        case LineStyle::Dashed1:
+            return { 1.0, 2.0 };
+        case LineStyle::Dashed2:
+            return { 3.0, 3.0 };
+        case LineStyle::Dashed3:
+            return { 6.0, 3.0 };
+        case LineStyle::Dashed4:
+            return { 6.0, 3.0, 1.0, 3.0 };
+        case LineStyle::Dashed5:
+            return { 12.0, 4.0, 3.0, 4.0 };
+        case LineStyle::Dashed6:
+            return { 8.0, 4.0 };
+
+        default:
+            break;
+    }
+
+    return std::vector<PDFReal>();
+}
+
+PDFWidgetAnnotationManager::LineStyle PDFWidgetAnnotationManager::getAnnotationLineStyle(const PDFAnnotation* annotation)
+{
+    const PDFAnnotationBorderEffect* effect = nullptr;
+    if (const PDFFreeTextAnnotation* freeText = dynamic_cast<const PDFFreeTextAnnotation*>(annotation))
+    {
+        effect = &freeText->getBorderEffect();
+    }
+    else if (const PDFSimpleGeometryAnnotation* simpleGeometry = dynamic_cast<const PDFSimpleGeometryAnnotation*>(annotation))
+    {
+        effect = &simpleGeometry->getBorderEffect();
+    }
+
+    if (effect && effect->isCloudy())
+    {
+        return LineStyle::Cloud;
+    }
+
+    const std::vector<PDFReal>& dashPattern = annotation->getBorder().getDashPattern();
+    if (dashPattern.empty())
+    {
+        return LineStyle::Solid;
+    }
+
+    // The dash patterns are scaled by the width of the line, compare them
+    // with the patterns of the styles scaled by the same factor.
+    const PDFReal scale = qMax(PDFReal(1.0), annotation->getBorder().getWidth());
+    for (LineStyle style : { LineStyle::Dashed1, LineStyle::Dashed2, LineStyle::Dashed3,
+                             LineStyle::Dashed4, LineStyle::Dashed5, LineStyle::Dashed6 })
+    {
+        const std::vector<PDFReal> pattern = getLineStyleDashPattern(style);
+        if (pattern.size() == dashPattern.size() &&
+            std::equal(pattern.cbegin(), pattern.cend(), dashPattern.cbegin(),
+                       [scale](PDFReal value, PDFReal dash) { return qAbs(value * scale - dash) < 0.01; }))
+        {
+            return style;
+        }
+    }
+
+    // Unknown dash pattern of other application
+    return LineStyle::Dashed2;
+}
+
+PDFWidgetAnnotationManager::SelectionStyle PDFWidgetAnnotationManager::getSelectionStyle() const
+{
+    SelectionStyle style;
+
+    const PageAnnotation* pageAnnotation = nullptr;
+    for (const SelectedAnnotation& item : m_selection)
+    {
+        pageAnnotation = findPageAnnotation(item.pageIndex, item.annotation);
+        if (pageAnnotation)
+        {
+            break;
+        }
+    }
+
+    if (!pageAnnotation)
+    {
+        return style;
+    }
+
+    const PDFAnnotation* annotation = pageAnnotation->annotation.get();
+    const AnnotationType type = annotation->getType();
+
+    style.isValid = true;
+    style.type = type;
+    style.lineColor = PDFAnnotation::getDrawColorFromAnnotationColor(annotation->getColor(), 1.0);
+
+    if (const PDFFreeTextAnnotation* freeText = dynamic_cast<const PDFFreeTextAnnotation*>(annotation))
+    {
+        style.fillColor = PDFAnnotation::getFillColorFromAnnotationColor(freeText->getInteriorColor(), 1.0);
+    }
+    else if (const PDFSimpleGeometryAnnotation* simpleGeometry = dynamic_cast<const PDFSimpleGeometryAnnotation*>(annotation))
+    {
+        style.fillColor = PDFAnnotation::getFillColorFromAnnotationColor(simpleGeometry->getInteriorColor(), 1.0);
+    }
+    else if (const PDFPolygonalGeometryAnnotation* polygonal = dynamic_cast<const PDFPolygonalGeometryAnnotation*>(annotation))
+    {
+        style.fillColor = PDFAnnotation::getFillColorFromAnnotationColor(polygonal->getInteriorColor(), 1.0);
+    }
+    else if (const PDFLineAnnotation* line = dynamic_cast<const PDFLineAnnotation*>(annotation))
+    {
+        style.fillColor = PDFAnnotation::getFillColorFromAnnotationColor(line->getInteriorColor(), 1.0);
+    }
+    style.opacity = annotation->getStrokeOpacity();
+    style.width = annotation->getBorder().getWidth();
+    style.lineStyle = getAnnotationLineStyle(annotation);
+
+    switch (type)
+    {
+        case AnnotationType::Line:
+        case AnnotationType::Polyline:
+            style.hasBorder = true;
+            style.hasFill = true;
+            style.hasLineEnding = true;
+            break;
+
+        case AnnotationType::Square:
+            style.hasBorder = true;
+            style.hasFill = true;
+            style.hasCloud = true;
+            break;
+
+        case AnnotationType::Circle:
+        case AnnotationType::Polygon:
+            style.hasBorder = true;
+            style.hasFill = true;
+            break;
+
+        case AnnotationType::Ink:
+            style.hasBorder = true;
+            break;
+
+        case AnnotationType::FreeText:
+            style.hasBorder = true;
+            style.hasFill = true;
+            style.hasLineEnding = true;
+            style.hasCloud = true;
+            style.hasText = true;
+            break;
+
+        default:
+            break;
+    }
+
+    if (const PDFLineAnnotation* lineAnnotation = dynamic_cast<const PDFLineAnnotation*>(annotation))
+    {
+        style.lineEnding = lineAnnotation->getEndLineEnding();
+    }
+    else if (const PDFPolygonalGeometryAnnotation* polygonalAnnotation = dynamic_cast<const PDFPolygonalGeometryAnnotation*>(annotation))
+    {
+        style.lineEnding = polygonalAnnotation->getEndLineEnding();
+    }
+    else if (const PDFFreeTextAnnotation* freeTextAnnotation = dynamic_cast<const PDFFreeTextAnnotation*>(annotation))
+    {
+        style.lineEnding = freeTextAnnotation->getStartLineEnding();
+
+        const PDFAnnotationDefaultAppearance defaultAppearance = PDFAnnotationDefaultAppearance::parse(freeTextAnnotation->getDefaultAppearance());
+        style.fontFamily = PDFDocumentBuilder::decodeFreeTextFontName(defaultAppearance.getFontName());
+        style.fontSize = defaultAppearance.getFontSize();
+        style.textColor = defaultAppearance.getFontColor();
+    }
+
+    return style;
+}
+
+void PDFWidgetAnnotationManager::setSelectedAnnotationsLineStyle(LineStyle style)
+{
+    modifySelectedAnnotations([style](PDFDocumentBuilder* builder, const PageAnnotation& pageAnnotation)
+    {
+        const PDFAnnotation* annotation = pageAnnotation.annotation.get();
+        bool canBeCloudy = false;
+
+        switch (annotation->getType())
+        {
+            case AnnotationType::Square:
+            case AnnotationType::FreeText:
+                canBeCloudy = true;
+                break;
+
+            case AnnotationType::Line:
+            case AnnotationType::Circle:
+            case AnnotationType::Polygon:
+            case AnnotationType::Polyline:
+            case AnnotationType::Ink:
+                break;
+
+            default:
+                return false;
+        }
+
+        if (style == LineStyle::Cloud && !canBeCloudy)
+        {
+            return false;
+        }
+
+        const PDFObjectReference reference = annotation->getSelfReference();
+        const PDFReal width = annotation->getBorder().getWidth();
+        const PDFReal scale = qMax(PDFReal(1.0), width);
+        std::vector<PDFReal> dashPattern = getLineStyleDashPattern(style);
+        for (PDFReal& value : dashPattern)
+        {
+            value *= scale;
+        }
+
+        PDFObjectFactory factory;
+        factory.beginDictionary();
+
+        // Border style
+        factory.beginDictionaryItem("BS");
+        factory.beginDictionary();
+        factory.beginDictionaryItem("W");
+        factory << width;
+        factory.endDictionaryItem();
+        factory.beginDictionaryItem("S");
+        factory << WrapName(dashPattern.empty() ? "S" : "D");
+        factory.endDictionaryItem();
+        if (!dashPattern.empty())
+        {
+            factory.beginDictionaryItem("D");
+            factory.beginArray();
+            for (PDFReal value : dashPattern)
+            {
+                factory << value;
+            }
+            factory.endArray();
+            factory.endDictionaryItem();
+        }
+        else if (!annotation->getBorder().getDashPattern().empty())
+        {
+            // Null object removes the dash pattern
+            factory.beginDictionaryItem("D");
+            factory << PDFObject();
+            factory.endDictionaryItem();
+        }
+        factory.endDictionary();
+        factory.endDictionaryItem();
+
+        // Border style takes precedence over the border array, remove
+        // the array, so it doesn't confuse other applications.
+        factory.beginDictionaryItem("Border");
+        factory << PDFObject();
+        factory.endDictionaryItem();
+
+        if (canBeCloudy)
+        {
+            factory.beginDictionaryItem("BE");
+            if (style == LineStyle::Cloud)
+            {
+                factory.beginDictionary();
+                factory.beginDictionaryItem("S");
+                factory << WrapName("C");
+                factory.endDictionaryItem();
+                factory.beginDictionaryItem("I");
+                factory << PDFReal(1.0);
+                factory.endDictionaryItem();
+                factory.endDictionary();
+            }
+            else
+            {
+                factory << PDFObject();
+            }
+            factory.endDictionaryItem();
+        }
+
+        factory.endDictionary();
+
+        builder->mergeTo(reference, factory.takeObject());
+
+        // The cloud of a free text is drawn inside of its text box and the text is
+        // shrunk by the bumps of the cloud - text box is enlarged, so the text keeps its space.
+        const PDFFreeTextAnnotation* freeText = dynamic_cast<const PDFFreeTextAnnotation*>(annotation);
+        const bool wasCloudy = freeText && freeText->getBorderEffect().isCloudy();
+        const bool isCloudy = style == LineStyle::Cloud;
+        if (freeText && wasCloudy != isCloudy)
+        {
+            const PDFReal radius = isCloudy ? PDFAnnotationBorderEffect::getCloudyRadius(1.0, width) : freeText->getBorderEffect().getCloudyRadius(width);
+            const QRectF textRectangle = PDFAnnotationManipulator::getFreeTextRectangle(builder->getStorage(), reference);
+            const QRectF newTextRectangle = isCloudy ? textRectangle.adjusted(-radius, -radius, radius, radius) : textRectangle.adjusted(radius, radius, -radius, -radius);
+
+            if (textRectangle.isValid() && newTextRectangle.isValid())
+            {
+                setFreeTextBox(builder, annotation, textRectangle, newTextRectangle);
+            }
+        }
+
+        builder->updateAnnotationAppearanceStreams(reference);
+        return true;
+    });
+}
+
+void PDFWidgetAnnotationManager::setFreeTextBox(PDFDocumentBuilder* builder, const PDFAnnotation* annotation, const QRectF& textRectangle, const QRectF& newTextRectangle)
+{
+    const PDFObjectReference reference = annotation->getSelfReference();
+    PDFAnnotationManipulator::setFreeTextRectangle(builder, reference, newTextRectangle);
+
+    // Callout line stays attached to the text box
+    const PDFAnnotationManipulator::EditablePoints points = PDFAnnotationManipulator::getEditablePoints(annotation);
+    if (points.isCalloutLine)
+    {
+        std::vector<QPointF> calloutLine(points.points.cbegin(), std::prev(points.points.cend(), points.leaderTipCount));
+        const QPointF& previousPoint = calloutLine[calloutLine.size() - 2];
+        if (QLineF(calloutLine.back(), PDFFreeTextAnnotation::getLeaderAttachPoint(textRectangle, previousPoint)).length() < 0.01)
+        {
+            calloutLine.back() = PDFFreeTextAnnotation::getLeaderAttachPoint(newTextRectangle, previousPoint);
+            PDFAnnotationManipulator::setFreeTextCalloutLine(builder, reference, calloutLine);
+        }
+    }
+}
+
+void PDFWidgetAnnotationManager::setSelectedAnnotationsFillColor(const QColor& color)
+{
+    modifySelectedAnnotations([&color](PDFDocumentBuilder* builder, const PageAnnotation& pageAnnotation)
+    {
+        switch (pageAnnotation.annotation->getType())
+        {
+            case AnnotationType::Line:
+            case AnnotationType::Square:
+            case AnnotationType::Circle:
+            case AnnotationType::Polygon:
+            case AnnotationType::Polyline:
+            case AnnotationType::FreeText:
+                break;
+
+            default:
+                return false;
+        }
+
+        const PDFObjectReference annotation = pageAnnotation.annotation->getSelfReference();
+
+        PDFObjectFactory factory;
+        factory.beginDictionary();
+        factory.beginDictionaryItem("IC");
+        if (color.isValid())
+        {
+            factory << WrapAnnotationColor(color);
+        }
+        else
+        {
+            factory << PDFObject();
+        }
+        factory.endDictionaryItem();
+        factory.endDictionary();
+        builder->mergeTo(annotation, factory.takeObject());
+        builder->updateAnnotationAppearanceStreams(annotation);
+        return true;
+    });
+}
+
+void PDFWidgetAnnotationManager::setSelectedAnnotationsLineEnding(AnnotationLineEnding lineEnding)
+{
+    modifySelectedAnnotations([lineEnding](PDFDocumentBuilder* builder, const PageAnnotation& pageAnnotation)
+    {
+        const PDFAnnotation* annotation = pageAnnotation.annotation.get();
+        const PDFObjectReference reference = annotation->getSelfReference();
+        const QByteArray name = PDFAnnotation::convertLineEndingToName(lineEnding);
+
+        PDFObjectFactory factory;
+        factory.beginDictionary();
+        factory.beginDictionaryItem("LE");
+
+        if (const PDFLineAnnotation* lineAnnotation = dynamic_cast<const PDFLineAnnotation*>(annotation))
+        {
+            factory.beginArray();
+            factory << WrapName(PDFAnnotation::convertLineEndingToName(lineAnnotation->getStartLineEnding()));
+            factory << WrapName(name);
+            factory.endArray();
+        }
+        else if (const PDFPolygonalGeometryAnnotation* polygonalAnnotation = dynamic_cast<const PDFPolygonalGeometryAnnotation*>(annotation);
+                 polygonalAnnotation && annotation->getType() == AnnotationType::Polyline)
+        {
+            factory.beginArray();
+            factory << WrapName(PDFAnnotation::convertLineEndingToName(polygonalAnnotation->getStartLineEnding()));
+            factory << WrapName(name);
+            factory.endArray();
+        }
+        else if (annotation->getType() == AnnotationType::FreeText)
+        {
+            factory << WrapName(name);
+        }
+        else
+        {
+            return false;
+        }
+
+        factory.endDictionaryItem();
+        factory.endDictionary();
+        builder->mergeTo(reference, factory.takeObject());
+        builder->updateAnnotationAppearanceStreams(reference);
+        return true;
+    });
+}
+
+void PDFWidgetAnnotationManager::setSelectedAnnotationsTextStyle(const QString& fontFamily, PDFReal fontSize, const QColor& textColor)
+{
+    modifySelectedAnnotations([&fontFamily, fontSize, &textColor](PDFDocumentBuilder* builder, const PageAnnotation& pageAnnotation)
+    {
+        const PDFFreeTextAnnotation* freeTextAnnotation = dynamic_cast<const PDFFreeTextAnnotation*>(pageAnnotation.annotation.get());
+        if (!freeTextAnnotation)
+        {
+            return false;
+        }
+
+        const PDFAnnotationDefaultAppearance defaultAppearance = PDFAnnotationDefaultAppearance::parse(freeTextAnnotation->getDefaultAppearance());
+
+        PDFFreeTextStyle style;
+        style.fontFamily = !fontFamily.isEmpty() ? fontFamily : PDFDocumentBuilder::decodeFreeTextFontName(defaultAppearance.getFontName());
+        style.fontSize = fontSize > 0.0 ? fontSize : defaultAppearance.getFontSize();
+        style.textColor = textColor.isValid() ? textColor : defaultAppearance.getFontColor();
+
+        if (style.fontFamily.isEmpty())
+        {
+            style.fontFamily = PDFFreeTextStyle().fontFamily;
+        }
+
+        const PDFObjectReference annotation = freeTextAnnotation->getSelfReference();
+
+        PDFObjectFactory factory;
+        factory.beginDictionary();
+        factory.beginDictionaryItem("DA");
+        factory << WrapString(PDFDocumentBuilder::createFreeTextDefaultAppearance(style));
+        factory.endDictionaryItem();
+        factory.endDictionary();
+        builder->mergeTo(annotation, factory.takeObject());
+
+        // Text box of a callout grows, so the larger text is not cut off. The text box keeps
+        // its top left corner (the top edge in PDF coordinates is the larger y coordinate).
+        const bool isCallout = freeTextAnnotation->getCalloutLine().isValid() || !freeTextAnnotation->getLeaderTips().empty();
+        const QRectF textRectangle = PDFAnnotationManipulator::getFreeTextRectangle(builder->getStorage(), annotation);
+        if (isCallout && textRectangle.isValid())
+        {
+            const PDFReal width = freeTextAnnotation->getBorder().getWidth();
+            PDFReal padding = width * 0.5 + 3.0;
+            if (freeTextAnnotation->getBorderEffect().isCloudy())
+            {
+                padding += freeTextAnnotation->getBorderEffect().getCloudyRadius(width);
+            }
+
+            const QRectF fittedRectangle = builder->resizeFreeTextRectangleToContents(textRectangle, freeTextAnnotation->getContents(), style, padding);
+            if (fittedRectangle.height() > textRectangle.height() + 0.01 || fittedRectangle.width() > textRectangle.width() + 0.01)
+            {
+                QRectF newTextRectangle = fittedRectangle;
+                newTextRectangle.moveBottom(textRectangle.bottom());
+                setFreeTextBox(builder, freeTextAnnotation, textRectangle, newTextRectangle);
+            }
+        }
+
+        builder->updateAnnotationAppearanceStreams(annotation);
+        return true;
+    });
+}
+
 bool PDFWidgetAnnotationManager::setAnnotationRectangle(PDFObjectReference annotation, const QRectF& rectangle)
 {
     const PDFInteger pageIndex = findAnnotationPage(annotation);
@@ -704,6 +1165,105 @@ bool PDFWidgetAnnotationManager::removeAnnotationCalloutLine(PDFObjectReference 
 
     Q_EMIT documentModified(PDFModifiedDocument(modifier.getDocument(), nullptr, modifier.getFlags()));
     return true;
+}
+
+bool PDFWidgetAnnotationManager::addAnnotationLeader(PDFObjectReference annotation, const QPointF& tip)
+{
+    const PDFInteger pageIndex = findAnnotationPage(annotation);
+    const PageAnnotation* pageAnnotation = pageIndex != -1 ? findPageAnnotation(pageIndex, annotation) : nullptr;
+    if (!pageAnnotation || !canTransformAnnotation(*pageAnnotation))
+    {
+        return false;
+    }
+
+    if (!PDFAnnotationManipulator::getEditablePoints(pageAnnotation->annotation.data()).isCalloutLine)
+    {
+        // The first leader is the callout line
+        return addAnnotationCalloutLine(annotation, tip);
+    }
+
+    PDFDocumentModifier modifier(m_document);
+    modifier.markAnnotationsChanged();
+
+    if (!PDFAnnotationManipulator::addFreeTextLeader(modifier.getBuilder(), annotation, tip))
+    {
+        return false;
+    }
+
+    keepDisplayedPosition(modifier.getBuilder(), annotation);
+
+    if (!modifier.finalize())
+    {
+        return false;
+    }
+
+    Q_EMIT documentModified(PDFModifiedDocument(modifier.getDocument(), nullptr, modifier.getFlags()));
+    return true;
+}
+
+bool PDFWidgetAnnotationManager::removeAnnotationLeader(PDFObjectReference annotation, size_t index)
+{
+    const PDFInteger pageIndex = findAnnotationPage(annotation);
+    const PageAnnotation* pageAnnotation = pageIndex != -1 ? findPageAnnotation(pageIndex, annotation) : nullptr;
+    if (!pageAnnotation || !canTransformAnnotation(*pageAnnotation))
+    {
+        return false;
+    }
+
+    PDFDocumentModifier modifier(m_document);
+    modifier.markAnnotationsChanged();
+
+    if (!PDFAnnotationManipulator::removeFreeTextLeader(modifier.getBuilder(), annotation, index))
+    {
+        return false;
+    }
+
+    keepDisplayedPosition(modifier.getBuilder(), annotation);
+
+    if (!modifier.finalize())
+    {
+        return false;
+    }
+
+    Q_EMIT documentModified(PDFModifiedDocument(modifier.getDocument(), nullptr, modifier.getFlags()));
+    return true;
+}
+
+int PDFWidgetAnnotationManager::hitTestLeader(const PageAnnotation& pageAnnotation, PDFInteger pageIndex, const QPoint& widgetPosition) const
+{
+    const PDFWidgetSnapshot snapshot = m_proxy->getSnapshot();
+    const PDFWidgetSnapshot::SnapshotItem* snapshotItem = snapshot.getPageSnapshot(pageIndex);
+    if (!snapshotItem)
+    {
+        return -1;
+    }
+
+    const QTransform pageToDevice = getSelectionToDeviceMatrix(pageIndex, snapshotItem->pageToDeviceMatrix);
+    const QPointF devicePosition(widgetPosition);
+    const std::vector<QPolygonF> leaders = PDFAnnotationManipulator::getFreeTextLeaders(pageAnnotation.annotation.data());
+
+    int result = -1;
+    qreal resultDistance = PDFWidgetUtils::scaleDPI_x(m_proxy->getWidget(), 6);
+    for (size_t i = 0; i < leaders.size(); ++i)
+    {
+        const QPolygonF deviceLeader = pageToDevice.map(leaders[i]);
+        for (qsizetype j = 1; j < deviceLeader.size(); ++j)
+        {
+            const QPointF start = deviceLeader[j - 1];
+            const QPointF direction = deviceLeader[j] - start;
+            const qreal lengthSquared = QPointF::dotProduct(direction, direction);
+            const qreal parameter = qFuzzyIsNull(lengthSquared) ? 0.0 : qBound(0.0, QPointF::dotProduct(devicePosition - start, direction) / lengthSquared, 1.0);
+            const QPointF difference = start + direction * parameter - devicePosition;
+            const qreal distance = std::hypot(difference.x(), difference.y());
+            if (distance <= resultDistance)
+            {
+                result = int(i);
+                resultDistance = distance;
+            }
+        }
+    }
+
+    return result;
 }
 
 bool PDFWidgetAnnotationManager::removeAnnotationPart(PDFObjectReference annotation, size_t index)
@@ -2655,6 +3215,24 @@ void PDFWidgetAnnotationManager::showSelectionMenu(QPoint globalPosition, std::o
         {
             if (getTextBoxInfo().isValid())
             {
+                // Additional leader points to the place, where the menu was opened, or next to the text box
+                const QRectF textRectangle = PDFAnnotationManipulator::getFreeTextRectangle(&m_document->getStorage(), annotation);
+                QPointF tip = textRectangle.bottomRight() + QPointF(40.0, -40.0);
+                QPointF pagePoint;
+                if (widgetPosition && m_proxy->getPageUnderPoint(*widgetPosition, &pagePoint) == annotationPageIndex && !textRectangle.contains(pagePoint))
+                {
+                    tip = pagePoint;
+                }
+
+                QAction* addLeaderAction = menu.addAction(tr("Add Leader"));
+                connect(addLeaderAction, &QAction::triggered, this, [this, annotation, tip]() { addAnnotationLeader(annotation, tip); });
+
+                // Leader under the cursor can be deleted
+                const int leaderIndex = widgetPosition ? hitTestLeader(*singleAnnotation, annotationPageIndex, *widgetPosition) : -1;
+                QAction* deleteLeaderAction = menu.addAction(tr("Delete Leader"));
+                deleteLeaderAction->setEnabled(leaderIndex != -1);
+                connect(deleteLeaderAction, &QAction::triggered, this, [this, annotation, leaderIndex]() { removeAnnotationLeader(annotation, size_t(leaderIndex)); });
+
                 QAction* removeCalloutAction = menu.addAction(tr("Remove Callout Line"));
                 connect(removeCalloutAction, &QAction::triggered, this, [this, annotation]() { removeAnnotationCalloutLine(annotation); });
             }
@@ -2681,7 +3259,7 @@ void PDFWidgetAnnotationManager::showSelectionMenu(QPoint globalPosition, std::o
                     tip = pagePoint;
                 }
 
-                QAction* addCalloutAction = menu.addAction(tr("Add Callout Line"));
+                QAction* addCalloutAction = menu.addAction(tr("Add Leader"));
                 connect(addCalloutAction, &QAction::triggered, this, [this, annotation, tip]() { addAnnotationCalloutLine(annotation, tip); });
             }
         }
@@ -3836,7 +4414,7 @@ int PDFWidgetAnnotationManager::hitTestSegment(const PointEditInfo& info, const 
     }
 
     const std::vector<QPointF>& points = info.points.points;
-    const size_t segmentCount = info.points.isClosed ? points.size() : points.size() - 1;
+    const size_t segmentCount = info.points.getSegmentCount();
 
     int result = -1;
     qreal resultDistance = PDFWidgetUtils::scaleDPI_x(m_proxy->getWidget(), 5);
@@ -3983,6 +4561,7 @@ bool PDFWidgetAnnotationManager::beginPointInteraction(const QPoint& devicePosit
     m_interaction.pointAnnotation = info.annotation;
     m_interaction.previewPoints = info.points.points;
     m_interaction.isPreviewClosed = info.points.isClosed;
+    m_interaction.previewLeaderTipCount = info.points.leaderTipCount;
     m_interaction.isPreviewQuadEnds = info.points.isQuadEnds;
     m_interaction.previewStrokeSizes = info.points.strokeSizes;
     m_hoveredAnnotation = HoveredAnnotation();
@@ -4138,7 +4717,7 @@ bool PDFWidgetAnnotationManager::insertAnnotationPoint(PDFObjectReference annota
         return false;
     }
 
-    const size_t segmentCount = points.isClosed ? points.points.size() : points.points.size() - 1;
+    const size_t segmentCount = points.getSegmentCount();
     if (segmentIndex >= segmentCount)
     {
         return false;
@@ -5504,9 +6083,9 @@ void PDFWidgetAnnotationManager::drawSelection(QPainter* painter,
             devicePoints << pointToDeviceMatrix.map(point);
         }
 
-        // Jakub Melka: handles of the points are red, so they can be distinguished
+        // Jakub Melka: handles of the points are yellow, so they can be distinguished
         // at first sight from the blue handles of the selection frame
-        const QColor pointColor = convertor.convert(QColor(220, 0, 0), false, true);
+        const QColor pointColor = convertor.convert(QColor(230, 180, 0), false, true);
 
         if (hasPointPreview)
         {
@@ -5543,7 +6122,8 @@ void PDFWidgetAnnotationManager::drawSelection(QPainter* painter,
             }
             else
             {
-                painter->drawPolyline(devicePoints);
+                // Tips of the additional leaders of a callout are not connected with the callout line
+                painter->drawPolyline(devicePoints.first(devicePoints.size() - qsizetype(m_interaction.previewLeaderTipCount)));
             }
         }
 

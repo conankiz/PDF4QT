@@ -147,13 +147,81 @@ private:
 public:
     explicit PDFCreateFreeTextTool(PDFDrawWidgetProxy* proxy, PDFToolManager* toolManager, QAction* action, QObject* parent);
 
+    /// Shows the dialog, in which the user enters the text and its style
+    /// \param parent Parent widget of the dialog
+    /// \param text Text of the annotation
+    /// \param style Style of the text
+    /// \param autoResizeToContents Expand the annotation to fit the text
+    /// \returns true, if the dialog was accepted and the text is not empty
+    static bool configureFreeText(QWidget* parent, QString& text, PDFFreeTextStyle& style, bool& autoResizeToContents);
+
 private:
-    bool configureFreeText(QString& text);
     void onRectanglePicked(pdf::PDFInteger pageIndex, QRectF pageRectangle);
 
     PDFToolManager* m_toolManager;
     PDFPickTool* m_pickTool;
     PDFFreeTextStyle m_style;
+    bool m_autoResizeToContents = true;
+};
+
+/// Tool that creates a callout - a free text note with a leader (arrow). The first
+/// click picks the tip of the leader, the second click the place of the text box.
+class PDF4QTLIBWIDGETSSHARED_EXPORT PDFCreateCalloutTool : public PDFCreateAnnotationTool
+{
+    Q_OBJECT
+
+private:
+    using BaseClass = PDFCreateAnnotationTool;
+
+public:
+    explicit PDFCreateCalloutTool(PDFDrawWidgetProxy* proxy, PDFToolManager* toolManager, QAction* action, QObject* parent);
+
+    virtual void drawPage(QPainter* painter,
+                          PDFInteger pageIndex,
+                          const PDFPrecompiledPage* compiledPage,
+                          PDFTextLayoutGetter& layoutGetter,
+                          const QTransform& pagePointToDevicePointMatrix,
+                          const PDFColorConvertor& convertor,
+                          QList<PDFRenderError>& errors) const override;
+
+    /// Returns the text box of the callout placed at the given point. The box lies
+    /// on the side of the point opposite to the tip, so the leader is attached
+    /// to the middle of its nearest edge.
+    /// \param tip Tip of the leader
+    /// \param point Point, where the leader is attached to the text box
+    /// \param size Size of the text box
+    static QRectF getCalloutTextRectangle(const QPointF& tip, const QPointF& point, const QSizeF& size);
+
+    /// Creates the callout annotation
+    /// \param builder Builder
+    /// \param page Page
+    /// \param tip Tip of the leader
+    /// \param textRectangle Text box
+    /// \param text Text
+    /// \param textStyle Style of the text
+    /// \param style Style of the line (line color, fill color, line width)
+    /// \param autoResizeToContents Expand the text box to fit the text
+    /// \returns Reference to the created annotation
+    static PDFObjectReference createCallout(PDFDocumentBuilder* builder,
+                                            PDFObjectReference page,
+                                            const QPointF& tip,
+                                            const QRectF& textRectangle,
+                                            const QString& text,
+                                            const PDFFreeTextStyle& textStyle,
+                                            const PDFAnnotationStyle& style,
+                                            bool autoResizeToContents);
+
+protected:
+    virtual void setActiveImpl(bool active) override;
+
+private:
+    void onPointPicked(pdf::PDFInteger pageIndex, QPointF pagePoint);
+    void onStyleChanged(const PDFAnnotationStyle& style);
+
+    PDFToolManager* m_toolManager;
+    PDFPickTool* m_pickTool;
+    PDFAnnotationStyleManager* m_styleManager;
+    PDFFreeTextStyle m_textStyle;
     bool m_autoResizeToContents = true;
 };
 

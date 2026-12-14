@@ -26,6 +26,7 @@
 #include "pdfaboutdialog.h"
 #include "pdfsidebarwidget.h"
 #include "pdfrecentfilemanager.h"
+#include "pdfannotationpropertiestoolbar.h"
 #include "pdfadvancedfindwidget.h"
 #include "pdfmarkupslistwidget.h"
 #include "pdfviewersettingsdialog.h"
@@ -170,6 +171,7 @@ PDFEditorMainWindow::PDFEditorMainWindow(QWidget* parent) :
     m_actionManager->setAction(PDFActionManager::CreateHyperlinkToThisPDFXYZInheritZoom, ui->actionCreateHyperlinkToThisPDFXYZInheritZoom);
     m_actionManager->setAction(PDFActionManager::InsertPageNumbers, ui->actionInsertPageNumbers);
     m_actionManager->setAction(PDFActionManager::CreateInlineText, ui->actionInlineText);
+    m_actionManager->setAction(PDFActionManager::CreateCallout, ui->actionCreateCallout);
     m_actionManager->setAction(PDFActionManager::CreateStraightLine, ui->actionCreateStraightLine);
     m_actionManager->setAction(PDFActionManager::CreatePolyline, ui->actionCreatePolyline);
     m_actionManager->setAction(PDFActionManager::CreateRectangle, ui->actionCreateRectangle);
@@ -302,6 +304,7 @@ PDFEditorMainWindow::PDFEditorMainWindow(QWidget* parent) :
     // Special tools
     QToolButton* insertStickyNoteButton = m_actionManager->createToolButtonForActionGroup(PDFActionManager::CreateStickyNoteGroup, ui->mainToolBar);
     ui->mainToolBar->addWidget(insertStickyNoteButton);
+    ui->mainToolBar->addAction(ui->actionCreateCallout);
     ui->mainToolBar->addSeparator();
 
     m_programController->initialize(PDFProgramController::AllFeatures, this, this, m_actionManager, m_progress);
@@ -319,6 +322,12 @@ PDFEditorMainWindow::PDFEditorMainWindow(QWidget* parent) :
     centralLayout->addWidget(m_programController->getPdfWidget(), 1);
     setCentralWidget(centralWidget);
     setFocusProxy(m_programController->getPdfWidget());
+
+    // Properties of the selected markups (line, fill, font), like in Bluebeam Revu
+    m_annotationPropertiesToolBar = new PDFAnnotationPropertiesToolBar(m_programController->getPdfWidget()->getAnnotationManager(), this);
+    adjustToolbar(m_annotationPropertiesToolBar);
+    addToolBarBreak(Qt::TopToolBarArea);
+    addToolBar(Qt::TopToolBarArea, m_annotationPropertiesToolBar);
 
     m_sidebarWidget = new PDFSidebarWidget(m_programController->getPdfWidget()->getDrawWidgetProxy(), m_programController->getTextToSpeech(), m_programController->getCertificateStore(), m_programController->getBookmarkManager(), m_programController->getSettings(), true, this);
     m_sidebarDockWidget = new QDockWidget(tr("&Sidebar"), this);
@@ -394,6 +403,7 @@ PDFEditorMainWindow::PDFEditorMainWindow(QWidget* parent) :
     ui->menuView->addSeparator();
     ui->menuView->addAction(m_sidebarDockWidget->toggleViewAction());
     ui->menuView->addAction(m_markupsListDockWidget->toggleViewAction());
+    ui->menuView->addAction(m_annotationPropertiesToolBar->toggleViewAction());
     m_sidebarDockWidget->toggleViewAction()->setObjectName("actionSidebar");
     m_actionManager->addAdditionalAction(m_sidebarDockWidget->toggleViewAction());
 

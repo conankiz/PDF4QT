@@ -66,6 +66,7 @@
         <file>resources/annot-ellipse.svg</file>
         <file>resources/annot-freehand-curve.svg</file>
         <file>resources/annot-inline-text.svg</file>
+        <file>resources/annot-callout.svg</file>
         <file>resources/annot-polygon.svg</file>
         <file>resources/annot-polyline.svg</file>
         <file>resources/annot-sticky-note.svg</file>

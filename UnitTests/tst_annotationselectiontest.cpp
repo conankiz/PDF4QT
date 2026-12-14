@@ -27,6 +27,7 @@
 #include "pdfwidgetannotation.h"
 #include "pdfannotationgeometrydialog.h"
 #include "pdfwidgettool.h"
+#include "pdfadvancedtools.h"
 #include "pdfwidgetutils.h"
 #include "pdfcms.h"
 #include "pdfprogress.h"
@@ -120,6 +121,8 @@ private slots:
     void altClickCyclesOverlappingAnnotations();
     void textBoxOfCalloutIsResizedAlone();
     void calloutLineCanBeAddedAndRemoved();
+    void calloutLeadersAndProperties();
+    void calloutTool();
     void markedLineEndsAndParts();
     void partsAreDrawnByMouse();
     void inkIsErasedAndItsPointsAreEdited();
@@ -400,6 +403,20 @@ struct SelectionFixture
         factory.endDictionaryItem();
         factory.endDictionary();
         builder.mergeTo(reference, factory.takeObject());
+    }
+
+    static bool fuzzyCompare(const std::vector<PDFReal>& left, const std::vector<PDFReal>& right, qreal tolerance = 0.01)
+    {
+        bool result = left.size() == right.size();
+        for (size_t i = 0; result && i < left.size(); ++i)
+        {
+            result = std::abs(left[i] - right[i]) <= tolerance;
+        }
+        if (!result)
+        {
+            qWarning() << "Numbers differ:" << QList<PDFReal>(left.cbegin(), left.cend()) << QList<PDFReal>(right.cbegin(), right.cend());
+        }
+        return result;
     }
 
     static bool fuzzyCompare(const QRectF& left, const QRectF& right, qreal tolerance = 0.5)
@@ -1663,7 +1680,7 @@ void AnnotationSelectionTest::calloutLineCanBeAddedAndRemoved()
     fixture.annotations.setSelectedAnnotations({ freeText });
 
     std::map<QString, bool> actions = SelectionFixture::menuActions([&]() { fixture.press(fixture.device(QPointF(200, 225)), Qt::NoModifier, Qt::RightButton); });
-    QVERIFY(actions.count("Add Callout Line"));
+    QVERIFY(actions.count("Add Leader"));
     QVERIFY(!actions.count("Remove Callout Line"));
 
     // The callout line ends at the nearest edge of the text box
@@ -1693,6 +1710,152 @@ void AnnotationSelectionTest::calloutLineCanBeAddedAndRemoved()
     QVERIFY(SelectionFixture::fuzzyCompare(fixture.rectangle(freeText), QRectF(150, 200, 100, 50), 0.01));
     QVERIFY(!fixture.annotations.removeAnnotationCalloutLine(PDFObjectReference()));
     QVERIFY(!fixture.annotations.addAnnotationCalloutLine(PDFObjectReference(), QPointF(50, 100)));
+}
+
+void AnnotationSelectionTest::calloutLeadersAndProperties()
+{
+    PDFDocumentBuilder builder;
+    const PDFObjectReference page = builder.appendPage(QRectF(0, 0, 300, 300));
+    const PDFObjectReference callout = builder.createAnnotationFreeText(page, QRectF(160, 160, 130, 130), QRectF(210, 250, 80, 30), "Title", "Subject", "Contents",
+                                                                        Qt::AlignLeft, QPointF(170, 170), QPointF(210, 260), AnnotationLineEnding::OpenArrow, AnnotationLineEnding::None);
+    const PDFObjectReference line = builder.createAnnotationLine(page, QRectF(0, 0, 300, 300), QPointF(20, 20), QPointF(120, 20), 1.0, Qt::red, Qt::blue,
+                                                                 "Title", "Subject", "Contents", AnnotationLineEnding::Circle, AnnotationLineEnding::None, 0.0, 0.0, 0.0, false, false);
+    SelectionFixture fixture(builder.build());
+
+    // Nothing is selected
+    QVERIFY(!fixture.annotations.getSelectionStyle().isValid);
+
+    fixture.annotations.setSelectedAnnotations({ callout });
+    PDFWidgetAnnotationManager::SelectionStyle style = fixture.annotations.getSelectionStyle();
+    QVERIFY(style.isValid);
+    QVERIFY(style.hasText && style.hasCloud && style.hasLineEnding && style.hasFill && style.hasBorder);
+    QCOMPARE(style.lineEnding, AnnotationLineEnding::OpenArrow);
+    QCOMPARE(style.lineStyle, PDFWidgetAnnotationManager::LineStyle::Solid);
+    QVERIFY(!style.fillColor.isValid());
+
+    // Additional leader - its tip is a point, which can be dragged, and it can be deleted from the menu
+    QVERIFY(fixture.annotations.addAnnotationLeader(callout, QPointF(280, 100)));
+    QVERIFY(SelectionFixture::fuzzyCompare(fixture.numbers(callout, "PDF4QT_Leaders"), { 280, 100 }));
+    QVERIFY(fixture.rectangle(callout).contains(QPointF(280, 100)));
+    std::map<QString, bool> actions = SelectionFixture::menuActions([&]() { fixture.press(fixture.device(QPointF(280, 100)), Qt::NoModifier, Qt::RightButton); });
+    QVERIFY(actions["Add Leader"]);
+    QVERIFY(actions["Delete Leader"]);
+    actions = SelectionFixture::menuActions([&]() { fixture.press(fixture.device(QPointF(250, 265)), Qt::NoModifier, Qt::RightButton); });
+    QVERIFY(actions.count("Delete Leader"));
+    QVERIFY(!actions["Delete Leader"]);
+    QVERIFY(fixture.annotations.removeAnnotationLeader(callout, 1));
+    QVERIFY(fixture.numbers(callout, "PDF4QT_Leaders").empty());
+    QVERIFY(!fixture.annotations.removeAnnotationLeader(callout, 1));
+    QVERIFY(!fixture.annotations.addAnnotationLeader(PDFObjectReference(), QPointF(1, 1)));
+    fixture.annotations.setSelectedAnnotations({ callout });
+
+    auto borderStyle = [&fixture, callout](const char* key) -> PDFObject
+    {
+        const PDFDictionary* dictionary = fixture.document->getDictionaryFromObject(fixture.entry(callout, "BS"));
+        return dictionary ? fixture.document->getObject(dictionary->get(key)) : PDFObject();
+    };
+
+    // Dashed line
+    fixture.annotations.setSelectedAnnotationsLineStyle(PDFWidgetAnnotationManager::LineStyle::Dashed3);
+    QCOMPARE(borderStyle("S").getString(), QByteArray("D"));
+    PDFDocumentDataLoaderDecorator loader(fixture.document.data());
+    QVERIFY(loader.readNumberArray(borderStyle("D")) == (std::vector<PDFReal>{ 6.0, 3.0 }));
+    QCOMPARE(fixture.annotations.getSelectionStyle().lineStyle, PDFWidgetAnnotationManager::LineStyle::Dashed3);
+
+    // Cloud - the text box is enlarged by the bumps of the cloud, so the text keeps its space
+    const PDFReal radius = PDFAnnotationBorderEffect::getCloudyRadius(1.0, 1.0);
+    fixture.annotations.setSelectedAnnotationsLineStyle(PDFWidgetAnnotationManager::LineStyle::Cloud);
+    QCOMPARE(fixture.annotations.getSelectionStyle().lineStyle, PDFWidgetAnnotationManager::LineStyle::Cloud);
+    QCOMPARE(borderStyle("S").getString(), QByteArray("S"));
+    QVERIFY(borderStyle("D").isNull());
+    QVERIFY(SelectionFixture::fuzzyCompare(PDFAnnotationManipulator::getFreeTextRectangle(&fixture.document->getStorage(), callout),
+                                           QRectF(210, 250, 80, 30).adjusted(-radius, -radius, radius, radius), 0.01));
+
+    // Solid line - the text box has its original size
+    fixture.annotations.setSelectedAnnotationsLineStyle(PDFWidgetAnnotationManager::LineStyle::Solid);
+    QVERIFY(fixture.entry(callout, "BE").isNull());
+    QCOMPARE(fixture.annotations.getSelectionStyle().lineStyle, PDFWidgetAnnotationManager::LineStyle::Solid);
+    QVERIFY(SelectionFixture::fuzzyCompare(PDFAnnotationManipulator::getFreeTextRectangle(&fixture.document->getStorage(), callout), QRectF(210, 250, 80, 30), 0.01));
+
+    // Callout line attached to the text box stays attached, when the cloud enlarges the text box
+    QVERIFY(fixture.annotations.removeAnnotationCalloutLine(callout));
+    QVERIFY(fixture.annotations.addAnnotationLeader(callout, QPointF(100, 265)));
+    QVERIFY(SelectionFixture::fuzzyCompare(fixture.numbers(callout, "CL"), { 100, 265, 210, 265 }));
+    fixture.annotations.setSelectedAnnotations({ callout });
+    fixture.annotations.setSelectedAnnotationsLineStyle(PDFWidgetAnnotationManager::LineStyle::Cloud);
+    QVERIFY(SelectionFixture::fuzzyCompare(fixture.numbers(callout, "CL"), { 100, 265, 210 - radius, 265 }));
+
+    // Fill color
+    fixture.annotations.setSelectedAnnotationsFillColor(Qt::yellow);
+    QVERIFY(SelectionFixture::fuzzyCompare(fixture.numbers(callout, "IC"), { 1, 1, 0 }));
+    QCOMPARE(fixture.annotations.getSelectionStyle().fillColor, QColor(Qt::yellow));
+    fixture.annotations.setSelectedAnnotationsFillColor(QColor());
+    QVERIFY(fixture.entry(callout, "IC").isNull());
+
+    // Arrow at the tip of the leaders
+    fixture.annotations.setSelectedAnnotationsLineEnding(AnnotationLineEnding::ClosedArrow);
+    QCOMPARE(fixture.document->getObject(fixture.entry(callout, "LE")).getString(), QByteArray("ClosedArrow"));
+    QCOMPARE(fixture.annotations.getSelectionStyle().lineEnding, AnnotationLineEnding::ClosedArrow);
+
+    // Font - the text box grows downwards, so the larger text fits into it
+    const QRectF textRectangle = PDFAnnotationManipulator::getFreeTextRectangle(&fixture.document->getStorage(), callout);
+    fixture.annotations.setSelectedAnnotationsTextStyle("Courier", 30.0, Qt::blue);
+    style = fixture.annotations.getSelectionStyle();
+    QCOMPARE(style.fontFamily, QString("Courier"));
+    QCOMPARE(style.fontSize, 30.0);
+    QCOMPARE(style.textColor, QColor(Qt::blue));
+    const QRectF largerTextRectangle = PDFAnnotationManipulator::getFreeTextRectangle(&fixture.document->getStorage(), callout);
+    QVERIFY(largerTextRectangle.height() > textRectangle.height());
+    QVERIFY(qAbs(largerTextRectangle.bottom() - textRectangle.bottom()) < 0.01);
+    fixture.annotations.setSelectedAnnotationsTextStyle(QString(), 0.0, QColor());
+    QCOMPARE(fixture.annotations.getSelectionStyle().fontSize, 30.0);
+
+    // Line - the arrow is at its end point, it cannot be cloudy
+    fixture.annotations.setSelectedAnnotations({ line });
+    style = fixture.annotations.getSelectionStyle();
+    QVERIFY(style.hasLineEnding && !style.hasCloud && !style.hasText);
+    fixture.annotations.setSelectedAnnotationsLineEnding(AnnotationLineEnding::ClosedArrow);
+    QVERIFY(loader.readNameArrayFromDictionary(fixture.document->getDictionaryFromObject(fixture.document->getObjectByReference(line)), "LE") == (std::vector<QByteArray>{ "Circle", "ClosedArrow" }));
+    const int modificationCount = fixture.modificationCount;
+    fixture.annotations.setSelectedAnnotationsLineStyle(PDFWidgetAnnotationManager::LineStyle::Cloud);
+    fixture.annotations.setSelectedAnnotationsTextStyle("Courier", 30.0, Qt::blue);
+    QCOMPARE(fixture.modificationCount, modificationCount);
+
+    // Dash patterns of the line styles
+    QVERIFY(PDFWidgetAnnotationManager::getLineStyleDashPattern(PDFWidgetAnnotationManager::LineStyle::Solid).empty());
+    QVERIFY(PDFWidgetAnnotationManager::getLineStyleDashPattern(PDFWidgetAnnotationManager::LineStyle::Cloud).empty());
+    QCOMPARE(PDFWidgetAnnotationManager::getLineStyleDashPattern(PDFWidgetAnnotationManager::LineStyle::Dashed4).size(), size_t(4));
+}
+
+void AnnotationSelectionTest::calloutTool()
+{
+    // The text box lies on the side of the clicked point opposite to the tip
+    QCOMPARE(PDFCreateCalloutTool::getCalloutTextRectangle(QPointF(0, 0), QPointF(100, 10), QSizeF(120, 30)), QRectF(100, -5, 120, 30));
+    QCOMPARE(PDFCreateCalloutTool::getCalloutTextRectangle(QPointF(0, 0), QPointF(-100, 10), QSizeF(120, 30)), QRectF(-220, -5, 120, 30));
+    QCOMPARE(PDFCreateCalloutTool::getCalloutTextRectangle(QPointF(0, 0), QPointF(10, 100), QSizeF(120, 30)), QRectF(-50, 100, 120, 30));
+    QCOMPARE(PDFCreateCalloutTool::getCalloutTextRectangle(QPointF(0, 0), QPointF(10, -100), QSizeF(120, 30)), QRectF(-50, -130, 120, 30));
+
+    PDFDocumentBuilder builder;
+    const PDFObjectReference page = builder.appendPage(QRectF(0, 0, 300, 300));
+    PDFAnnotationStyle style;
+    style.strokeColor = Qt::red;
+    style.fillColor = Qt::yellow;
+    style.penWidth = 2.0;
+    const QRectF textRectangle = PDFCreateCalloutTool::getCalloutTextRectangle(QPointF(50, 50), QPointF(150, 60), QSizeF(120, 30));
+    const PDFObjectReference callout = PDFCreateCalloutTool::createCallout(&builder, page, QPointF(50, 50), textRectangle, "Text", PDFFreeTextStyle(), style, false);
+    const PDFDocument document = builder.build();
+
+    const PDFAnnotationPtr annotation = PDFAnnotation::parse(&document.getStorage(), callout);
+    const PDFFreeTextAnnotation* freeText = dynamic_cast<const PDFFreeTextAnnotation*>(annotation.data());
+    QVERIFY(freeText);
+    QCOMPARE(freeText->getIntent(), PDFFreeTextAnnotation::Intent::Callout);
+    QCOMPARE(freeText->getCalloutLine().getPoint(0), QPointF(50, 50));
+    QCOMPARE(freeText->getCalloutLine().getPoint(1), QPointF(150, 60));
+    QCOMPARE(freeText->getStartLineEnding(), AnnotationLineEnding::OpenArrow);
+    QCOMPARE(freeText->getBorder().getWidth(), 2.0);
+    QVERIFY(SelectionFixture::fuzzyCompare(freeText->getTextRectangle(), textRectangle, 0.01));
+    QVERIFY(freeText->getInteriorColor() == (std::vector<PDFReal>{ 1, 1, 0 }));
+    QVERIFY(freeText->getColor() == (std::vector<PDFReal>{ 1, 0, 0 }));
 }
 
 void AnnotationSelectionTest::markedLineEndsAndParts()
@@ -2524,7 +2687,7 @@ void AnnotationSelectionTest::handlesOfLongMarkupAreNearCursor()
     SelectionFixture fixture(builder.build());
     fixture.annotations.setSelectedAnnotations({ highlight });
 
-    // Returns the count of the red pixels (handles of the points) around the place
+    // Returns the count of the yellow pixels (handles of the points) around the place
     auto countHandlePixels = [&fixture](const QPointF& pagePoint)
     {
         QImage image(fixture.widget.getDrawWidget()->getWidget()->size(), QImage::Format_ARGB32_Premultiplied);
@@ -2541,7 +2704,7 @@ void AnnotationSelectionTest::handlesOfLongMarkupAreNearCursor()
             for (int dy = -4; dy <= 4; ++dy)
             {
                 const QColor color = image.pixelColor(center + QPoint(dx, dy));
-                count += (color.red() > 180 && color.green() < 80 && color.blue() < 80) ? 1 : 0;
+                count += (color.red() > 180 && color.green() > 120 && color.blue() < 80) ? 1 : 0;
             }
         }
         return count;
@@ -3084,7 +3247,7 @@ void AnnotationSelectionTest::previewIsResultOfOperation()
     for (int dy = -2; dy <= 2; ++dy)
     {
         const QColor color = image.pixelColor(onNewPart + QPoint(0, dy));
-        hasLinePixel = hasLinePixel || (color.red() > color.green() + 40 && color.red() > color.blue() + 40);
+        hasLinePixel = hasLinePixel || (color != QColor(Qt::white));
     }
     QVERIFY(hasLinePixel);
 

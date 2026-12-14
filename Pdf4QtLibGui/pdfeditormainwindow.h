@@ -70,6 +70,7 @@ class PDFOptionalContentTreeItemModel;
 namespace pdfviewer
 {
 class PDFSidebarWidget;
+class PDFAnnotationPropertiesToolBar;
 class PDFAdvancedFindWidget;
 class PDFMarkupsListWidget;
 
@@ -119,6 +120,7 @@ private:
     PDFProgramController* m_programController;
 
     PDFSidebarWidget* m_sidebarWidget;
+    PDFAnnotationPropertiesToolBar* m_annotationPropertiesToolBar = nullptr;
     QDockWidget* m_sidebarDockWidget;
     PDFAdvancedFindWidget* m_advancedFindWidget;
     QDockWidget* m_advancedFindDockWidget;

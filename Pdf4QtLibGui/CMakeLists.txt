@@ -45,6 +45,8 @@ add_library(Pdf4QtLibGui SHARED
     pdfsendmail.h
     pdfsidebarwidget.cpp
     pdfsidebarwidget.h
+    pdfannotationpropertiestoolbar.cpp
+    pdfannotationpropertiestoolbar.h
     pdftexttospeech.cpp
     pdftexttospeech.h
     pdfundoredomanager.cpp
