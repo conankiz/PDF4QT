@@ -36,11 +36,14 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFontMetricsF>
+#include <QInputDialog>
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
 #include <QTextStream>
+
+#include <numbers>
 
 namespace pdfplugin
 {
@@ -94,6 +97,9 @@ void DimensionsPlugin::setWidget(pdf::PDFWidget* widget)
     QAction* rectangleAreaDimensionAction = new QAction(QIcon(":/pdfplugins/dimensiontool/rectangle-area.svg"), tr("R&ectangle Area"), this);
     QAction* angleAction = new QAction(QIcon(":/pdfplugins/dimensiontool/angle.svg"), tr("An&gle"), this);
     QAction* calibrateAction = new QAction(QIcon(":/pdfplugins/dimensiontool/calibrate.svg"), tr("Cali&brate Scale"), this);
+    QAction* polylengthAction = new QAction(QIcon(":/pdfplugins/dimensiontool/polylength.svg"), tr("Pol&ylength"), this);
+    QAction* volumeAction = new QAction(QIcon(":/pdfplugins/dimensiontool/volume.svg"), tr("V&olume"), this);
+    QAction* countAction = new QAction(QIcon(":/pdfplugins/dimensiontool/count.svg"), tr("Co&unt"), this);
 
     horizontalDimensionAction->setObjectName("dimensiontool_LinearHorizontalAction");
     verticalDimensionAction->setObjectName("dimensiontool_LinearVerticalAction");
@@ -104,6 +110,9 @@ void DimensionsPlugin::setWidget(pdf::PDFWidget* widget)
     rectangleAreaDimensionAction->setObjectName("dimensiontool_RectangleAreaAction");
     angleAction->setObjectName("dimensiontool_AngleAction");
     calibrateAction->setObjectName("dimensiontool_CalibrateAction");
+    polylengthAction->setObjectName("dimensiontool_PolylengthAction");
+    volumeAction->setObjectName("dimensiontool_VolumeAction");
+    countAction->setObjectName("dimensiontool_CountAction");
 
     horizontalDimensionAction->setCheckable(true);
     verticalDimensionAction->setCheckable(true);
@@ -114,8 +123,14 @@ void DimensionsPlugin::setWidget(pdf::PDFWidget* widget)
     rectangleAreaDimensionAction->setCheckable(true);
     angleAction->setCheckable(true);
     calibrateAction->setCheckable(true);
+    polylengthAction->setCheckable(true);
+    volumeAction->setCheckable(true);
+    countAction->setCheckable(true);
 
     calibrateAction->setToolTip(tr("Pick two points of a known distance in the document to calculate the scale of the drawing"));
+    polylengthAction->setToolTip(tr("Measure the length of an open polyline. Press Enter or double click to finish it."));
+    volumeAction->setToolTip(tr("Measure an area and multiply it by a depth to obtain a volume"));
+    countAction->setToolTip(tr("Count items by clicking on them. Press Enter or double click to finish the count."));
 
     m_dimensionTools[DimensionTool::LinearHorizontal] = new DimensionTool(DimensionTool::LinearHorizontal, widget->getDrawWidgetProxy(), horizontalDimensionAction, this);
     m_dimensionTools[DimensionTool::LinearVertical] = new DimensionTool(DimensionTool::LinearVertical, widget->getDrawWidgetProxy(), verticalDimensionAction, this);
@@ -126,6 +141,9 @@ void DimensionsPlugin::setWidget(pdf::PDFWidget* widget)
     m_dimensionTools[DimensionTool::RectangleArea] = new DimensionTool(DimensionTool::RectangleArea, widget->getDrawWidgetProxy(), rectangleAreaDimensionAction, this);
     m_dimensionTools[DimensionTool::Angle] = new DimensionTool(DimensionTool::Angle, widget->getDrawWidgetProxy(), angleAction, this);
     m_dimensionTools[DimensionTool::Calibrate] = new DimensionTool(DimensionTool::Calibrate, widget->getDrawWidgetProxy(), calibrateAction, this);
+    m_dimensionTools[DimensionTool::Polylength] = new DimensionTool(DimensionTool::Polylength, widget->getDrawWidgetProxy(), polylengthAction, this);
+    m_dimensionTools[DimensionTool::Volume] = new DimensionTool(DimensionTool::Volume, widget->getDrawWidgetProxy(), volumeAction, this);
+    m_dimensionTools[DimensionTool::Count] = new DimensionTool(DimensionTool::Count, widget->getDrawWidgetProxy(), countAction, this);
 
     pdf::PDFToolManager* toolManager = widget->getToolManager();
     for (DimensionTool* tool : m_dimensionTools)
@@ -333,10 +351,94 @@ void DimensionsPlugin::drawPage(QPainter* painter,
                 break;
             }
 
+            case Dimension::Polylength:
+            {
+                const std::vector<QPointF>& polyline = dimension.getPolygon();
+
+                qreal lineSize = pdf::PDFWidgetUtils::scaleDPI_x(painter->device(), 1);
+                qreal pointSize = pdf::PDFWidgetUtils::scaleDPI_x(painter->device(), 5);
+
+                QPen pen(convertor.convert(settings.textColor, false, true));
+                pen.setWidthF(lineSize);
+                painter->setPen(pen);
+
+                QPolygonF mappedPolyline;
+                for (const QPointF& point : polyline)
+                {
+                    mappedPolyline << pagePointToDevicePointMatrix.map(point);
+                }
+                painter->drawPolyline(mappedPolyline);
+
+                QPen penPoint(convertor.convert(settings.textColor, false, true));
+                penPoint.setCapStyle(Qt::RoundCap);
+                penPoint.setWidthF(pointSize);
+                painter->setPen(penPoint);
+                painter->drawPoints(mappedPolyline);
+
+                // The value is displayed at the center of the longest segment
+                QLineF longestSegment;
+                for (int i = 1; i < mappedPolyline.size(); ++i)
+                {
+                    QLineF segment(mappedPolyline[i - 1], mappedPolyline[i]);
+                    if (segment.length() >= longestSegment.length())
+                    {
+                        longestSegment = segment;
+                    }
+                }
+
+                QString text = getDimensionText(dimension);
+                QRectF textBoundingRect;
+                QRectF textRect(0, 0, fontMetrics.horizontalAdvance(text) * 2, fontMetrics.lineSpacing() * 2);
+                textRect.moveCenter(longestSegment.center());
+                painter->setPen(convertor.convert(settings.textColor, false, true));
+                painter->drawText(textRect, Qt::AlignCenter | Qt::TextDontClip, text, &textBoundingRect);
+                painter->fillRect(textBoundingRect, convertor.convert(settings.backgroundColor, true, false));
+                painter->drawText(textRect, Qt::AlignCenter | Qt::TextDontClip, text);
+                break;
+            }
+
+            case Dimension::Count:
+            {
+                const std::vector<QPointF>& marks = dimension.getPolygon();
+                const qreal radius = pdf::PDFWidgetUtils::scaleDPI_x(painter->device(), 7);
+                const qreal lineSize = pdf::PDFWidgetUtils::scaleDPI_x(painter->device(), 1.5);
+
+                QPen pen(convertor.convert(settings.textColor, false, true));
+                pen.setWidthF(lineSize);
+                painter->setPen(pen);
+                painter->setBrush(convertor.convert(QBrush(settings.backgroundColor, Qt::SolidPattern)));
+
+                for (size_t i = 0; i < marks.size(); ++i)
+                {
+                    const QPointF center = pagePointToDevicePointMatrix.map(marks[i]);
+                    painter->drawEllipse(center, radius, radius);
+
+                    QRectF numberRect(0, 0, radius * 2, radius * 2);
+                    numberRect.moveCenter(center);
+                    painter->drawText(numberRect, Qt::AlignCenter | Qt::TextDontClip, QString::number(i + 1));
+                }
+
+                painter->setBrush(Qt::NoBrush);
+
+                if (!marks.empty())
+                {
+                    // The total count is displayed next to the last mark
+                    QString text = getDimensionText(dimension);
+                    QPointF textPoint = pagePointToDevicePointMatrix.map(marks.back()) + QPointF(radius * 1.5, -radius * 1.5);
+                    QRectF textBoundingRect;
+                    QRectF textRect(textPoint, QSizeF(fontMetrics.horizontalAdvance(text) * 1.2, fontMetrics.lineSpacing()));
+                    painter->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextDontClip, text, &textBoundingRect);
+                    painter->fillRect(textBoundingRect, convertor.convert(settings.backgroundColor, true, false));
+                    painter->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextDontClip, text);
+                }
+                break;
+            }
+
             case Dimension::Perimeter:
             case Dimension::Area:
+            case Dimension::Volume:
             {
-                const bool isArea = dimension.getType() == Dimension::Type::Area;
+                const bool isArea = dimension.getType() != Dimension::Type::Perimeter;
                 const std::vector<QPointF>& polygon = dimension.getPolygon();
 
                 qreal lineSize = pdf::PDFWidgetUtils::scaleDPI_x(painter->device(), 1);
@@ -461,6 +563,22 @@ QString DimensionsPlugin::getDimensionText(const Dimension& dimension) const
         case Dimension::Angular:
             return QString("%1 %2").arg(locale.toString(dimension.getMeasuredValue() * settings.angleUnit.scale, 'f', 2), settings.angleUnit.symbol);
 
+        case Dimension::Polylength:
+            return tr("L = %1 %2").arg(locale.toString(dimension.getMeasuredValue() * scaleFactor * settings.lengthUnit.scale, 'f', 2), settings.lengthUnit.symbol);
+
+        case Dimension::Count:
+            return tr("Count = %1").arg(locale.toString(qRound64(dimension.getMeasuredValue())));
+
+        case Dimension::Volume:
+        {
+            // The measured area is in the square user space units, the depth is a real
+            // length in the user space units, so the volume is expressed in the cube of
+            // the selected length unit
+            const pdf::PDFReal lengthScale = settings.lengthUnit.scale;
+            const pdf::PDFReal volume = dimension.getMeasuredValue() * scaleFactor * scaleFactor * dimension.getDepth() * lengthScale * lengthScale * lengthScale;
+            return tr("V = %1 %2³").arg(locale.toString(volume, 'f', 2), settings.lengthUnit.symbol);
+        }
+
         default:
             Q_ASSERT(false);
             break;
@@ -484,6 +602,15 @@ QString DimensionsPlugin::getDimensionTypeName(Dimension::Type type)
 
         case Dimension::Angular:
             return tr("Angle");
+
+        case Dimension::Polylength:
+            return tr("Polylength");
+
+        case Dimension::Count:
+            return tr("Count");
+
+        case Dimension::Volume:
+            return tr("Volume");
 
         default:
             Q_ASSERT(false);
@@ -756,6 +883,20 @@ std::vector<QStringList> DimensionsPlugin::getAnnotationExportRows() const
 
                 measureObject = polygonalAnnotation->getMeasure();
             }
+            else if (const pdf::PDFInkAnnotation* inkAnnotation = dynamic_cast<const pdf::PDFInkAnnotation*>(annotation.data()))
+            {
+                // Counts are stored as ink annotations without a measure dictionary
+                if (inkAnnotation->getSubject() != getDimensionTypeName(Dimension::Count))
+                {
+                    continue;
+                }
+
+                rows.push_back(QStringList() << QString::number(qint64(pageIndex) + 1)
+                                             << inkAnnotation->getSubject()
+                                             << annotation->getContents()
+                                             << QString());
+                continue;
+            }
             else
             {
                 continue;
@@ -783,6 +924,24 @@ std::vector<QStringList> DimensionsPlugin::getAnnotationExportRows() const
 
 void DimensionsPlugin::onDimensionCreated(Dimension dimension)
 {
+    if (dimension.getType() == Dimension::Volume)
+    {
+        // The depth is a real world length, it is entered in the selected length unit
+        const DimensionUnit& lengthUnit = getSettings().lengthUnit;
+        bool ok = false;
+        const pdf::PDFReal depth = QInputDialog::getDouble(m_widget, tr("Volume"),
+                                                           tr("Depth (%1):").arg(lengthUnit.symbol),
+                                                           m_lastVolumeDepth, 0.0, 1.0e9, 3, &ok);
+
+        if (!ok || depth <= 0.0)
+        {
+            return;
+        }
+
+        m_lastVolumeDepth = depth;
+        dimension.setDepth(depth / lengthUnit.scale);
+    }
+
     if (!dimension.getPolygon().empty())
     {
         // If the measurement lies in a viewport, which defines its own measure,
@@ -940,6 +1099,7 @@ bool DimensionsPlugin::createDimensionAnnotation(pdf::PDFDocumentBuilder* builde
 
         case Dimension::Perimeter:
         case Dimension::Area:
+        case Dimension::Volume:
         {
             isAnnotationFilled = isFilled;
 
@@ -957,6 +1117,40 @@ bool DimensionsPlugin::createDimensionAnnotation(pdf::PDFDocumentBuilder* builde
                                                            pdf::AnnotationLineEnding::None, pdf::AnnotationLineEnding::None);
             intent = "PolyLineDimension";
             break;
+        }
+
+        case Dimension::Polylength:
+        {
+            annotation = builder->createAnnotationPolyline(pageReference, annotationPolygon,
+                                                           lineWidth, QColor(), settings.textColor, author, subject, contents,
+                                                           pdf::AnnotationLineEnding::Butt, pdf::AnnotationLineEnding::Butt);
+            intent = "PolyLineDimension";
+            break;
+        }
+
+        case Dimension::Count:
+        {
+            // A count is stored as a single ink annotation, whose paths are circles
+            // around the counted marks. The ink annotation has no measure dictionary,
+            // the count is recognized by its subject.
+            constexpr pdf::PDFReal markRadius = 6.0;
+            constexpr int markSegments = 24;
+
+            pdf::Polygons circles;
+            for (const QPointF& mark : polygon)
+            {
+                QPolygonF circle;
+                for (int i = 0; i <= markSegments; ++i)
+                {
+                    const pdf::PDFReal angle = 2.0 * std::numbers::pi * pdf::PDFReal(i) / pdf::PDFReal(markSegments);
+                    circle << mark + QPointF(markRadius * qCos(angle), markRadius * qSin(angle));
+                }
+                circles.push_back(qMove(circle));
+            }
+
+            annotation = builder->createAnnotationInk(pageReference, qMove(circles), lineWidth * 1.5, settings.textColor, author, subject, contents);
+            builder->updateAnnotationAppearanceStreams(annotation);
+            return true;
         }
 
         default:

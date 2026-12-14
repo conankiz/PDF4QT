@@ -79,8 +79,9 @@ DimensionsPluginSettings DimensionsPluginSettings::createDefault()
 {
     DimensionsPluginSettings settings;
 
-    settings.lengthUnit = DimensionUnit::getLengthUnits().front();
-    settings.areaUnit = DimensionUnit::getAreaUnits().front();
+    // Construction drawings are measured in meters and square meters
+    settings.lengthUnit = DimensionUnit::getLengthUnit("m");
+    settings.areaUnit = DimensionUnit::getAreaUnit("sqm");
     settings.angleUnit = DimensionUnit::getAngleUnits().front();
     settings.defaultScale = DimensionScale::createIdentity();
     settings.storageMode = StorageMode::Temporary;

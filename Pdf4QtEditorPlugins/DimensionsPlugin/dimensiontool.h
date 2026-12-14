@@ -39,7 +39,10 @@ public:
         Linear,
         Perimeter,
         Area,
-        Angular
+        Angular,
+        Polylength, ///< Length of an open polyline (sum of its segments)
+        Count,      ///< Count of picked marks, the polygon contains the marks
+        Volume      ///< Area of a closed polygon multiplied by a depth
     };
 
     inline explicit Dimension() = default;
@@ -65,6 +68,18 @@ public:
     const DimensionScale& getScale() const { return m_scale; }
     void setScale(DimensionScale scale) { m_scale = qMove(scale); }
 
+    /// Returns the depth of a volume measurement. The depth is a real world
+    /// length (the scale is not applied to it) in the default user space units.
+    pdf::PDFReal getDepth() const { return m_depth; }
+    void setDepth(pdf::PDFReal depth) { m_depth = depth; }
+
+    /// Returns true, if the dimension is defined by an open sequence of points,
+    /// which is finished explicitly by the user (Enter key or double click)
+    static bool isOpenEndedType(Type type) { return type == Polylength || type == Count; }
+
+    /// Maximal distance [pt] of the closing point of a polygon from its first point
+    static constexpr pdf::PDFReal CLOSING_POINT_TOLERANCE = 0.01;
+
     /// Returns true, if definition fo given type is complete
     static bool isComplete(Type type, const std::vector<QPointF>& polygon);
 
@@ -74,6 +89,7 @@ private:
     pdf::PDFReal m_measuredValue = 0.0;
     std::vector<QPointF> m_polygon;
     DimensionScale m_scale;
+    pdf::PDFReal m_depth = 0.0;
 };
 
 class DimensionTool : public pdf::PDFWidgetTool
@@ -90,11 +106,14 @@ public:
         LinearHorizontal,
         LinearVertical,
         Linear,
+        Polylength, ///< Open polyline, finished by Enter or double click
         Perimeter,
         RectanglePerimeter,
         Area,
         RectangleArea,
+        Volume,     ///< Area multiplied by a depth entered by the user
         Angle,
+        Count,      ///< Counts picked marks, finished by Enter or double click
         Calibrate,  ///< Picks a line of a known real length to calibrate the scale
         LastStyle
     };
@@ -110,6 +129,9 @@ public:
                   const pdf::PDFColorConvertor& convertor,
                   QList<pdf::PDFRenderError>& errors) const override;
 
+    virtual void keyPressEvent(QWidget* widget, QKeyEvent* event) override;
+    virtual void mouseDoubleClickEvent(QWidget* widget, QMouseEvent* event) override;
+
 signals:
     void dimensionCreated(Dimension dimension);
 
@@ -122,6 +144,17 @@ signals:
 private:
     void onPointPicked(pdf::PDFInteger pageIndex, QPointF pagePoint);
     void onRectanglePicked(pdf::PDFInteger pageIndex, QRectF pageRectangle);
+
+    /// Finishes an open ended dimension (polylength, count) from the points
+    /// picked so far. Returns true, if a dimension was created.
+    bool finishOpenEndedDimension();
+
+    /// Returns true, if the dimension is a closed polygon (perimeter, area, volume)
+    bool isClosedType() const;
+
+    /// Returns true, if the last picked point closes the polygon, i.e. it lies
+    /// (within a tolerance of a few pixels) at the first picked point
+    bool isClosingPointPicked() const;
 
     QPointF adjustPagePoint(QPointF pagePoint) const;
     Dimension::Type getDimensionType() const;
