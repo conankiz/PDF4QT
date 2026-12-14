@@ -21,6 +21,7 @@
 // SOFTWARE.
 
 #include "pdfprogramcontroller.h"
+#include "pdfbottomtoolbar.h"
 #include "pdfdrawwidget.h"
 #include "pdfannotation.h"
 #include "pdfform.h"
@@ -722,6 +723,10 @@ void PDFProgramController::initialize(Features features,
     connect(m_pdfWidget->getDrawWidgetProxy(), &pdf::PDFDrawWidgetProxy::drawSpaceChanged, this, &PDFProgramController::onDrawSpaceChanged);
     connect(m_pdfWidget, &pdf::PDFWidget::sceneActivityChanged, this, &PDFProgramController::updateUndoRedoActions);
     connect(m_pdfWidget->getDrawWidgetProxy(), &pdf::PDFDrawWidgetProxy::pageLayoutChanged, this, &PDFProgramController::onPageLayoutChanged);
+
+    // Page arrangement, display mode (one full page / scrolling pages), navigation
+    // and page size at the bottom of the window
+    m_mainWindow->addToolBar(Qt::BottomToolBarArea, new PDFBottomToolBar(m_mainWindow, m_actionManager, m_pdfWidget));
     connect(m_pdfWidget, &pdf::PDFWidget::pageRenderingErrorsChanged, this, &PDFProgramController::onPageRenderingErrorsChanged, Qt::QueuedConnection);
     connect(m_settings, &PDFViewerSettings::settingsChanged, this, &PDFProgramController::onViewerSettingsChanged);
     connect(m_CMSManager, &pdf::PDFCMSManager::colorManagementSystemChanged, this, &PDFProgramController::onColorManagementSystemChanged);
@@ -2115,7 +2120,7 @@ void PDFProgramController::onViewerSettingsChanged()
     m_pdfWidget->updateRenderer(m_settings->getRendererEngine());
     m_pdfWidget->updateCacheLimits(qsizetype(m_settings->getCompiledPageCacheLimit() * 1024LL), m_settings->getThumbnailsCacheLimit(), m_settings->getFontCacheLimit(), m_settings->getInstancedFontCacheLimit());
     m_pdfWidget->setSmoothWheelScrolling(m_settings->getSettings().m_smoothWheelScrolling);
-    m_pdfWidget->setWheelZoomsByDefault(m_settings->getSettings().m_wheelZoomsByDefault);
+    m_pdfWidget->setWheelMode(m_settings->getSettings().m_wheelMode);
     m_pdfWidget->setWheelScrollSpeed(m_settings->getSettings().m_wheelScrollHorizontalSpeedPercent, m_settings->getSettings().m_wheelScrollVerticalSpeedPercent);
     m_pdfWidget->getDrawWidgetProxy()->setFeatures(m_settings->getFeatures());
     m_pdfWidget->getDrawWidgetProxy()->setPreferredMeshResolutionRatio(m_settings->getPreferredMeshResolutionRatio());
@@ -2624,7 +2629,7 @@ void PDFProgramController::enterFullscreenMode()
                                            m_settings->getFontCacheLimit(),
                                            m_settings->getInstancedFontCacheLimit());
     fullscreenPdfWidget->setSmoothWheelScrolling(m_settings->getSettings().m_smoothWheelScrolling);
-    fullscreenPdfWidget->setWheelZoomsByDefault(m_settings->getSettings().m_wheelZoomsByDefault);
+    fullscreenPdfWidget->setWheelMode(m_settings->getSettings().m_wheelMode);
     fullscreenPdfWidget->setWheelScrollSpeed(m_settings->getSettings().m_wheelScrollHorizontalSpeedPercent, m_settings->getSettings().m_wheelScrollVerticalSpeedPercent);
     fullscreenPdfWidget->getDrawWidgetProxy()->setProgress(m_progress);
     fullscreenPdfWidget->getDrawWidgetProxy()->setFeatures(m_settings->getFeatures());

@@ -147,11 +147,11 @@ void PDFWidget::setSmoothWheelScrolling(bool enabled)
     }
 }
 
-void PDFWidget::setWheelZoomsByDefault(bool enabled)
+void PDFWidget::setWheelMode(PDFWheelMode mode)
 {
     if (PDFDrawWidget* drawWidget = dynamic_cast<PDFDrawWidget*>(m_drawWidget))
     {
-        drawWidget->setWheelZoomsByDefault(enabled);
+        drawWidget->setWheelMode(mode);
     }
 }
 
@@ -296,9 +296,9 @@ PDFDrawWidget::PDFDrawWidget(PDFWidget* widget, QWidget* parent) :
     QObject::connect(&m_wheelScrollTimer, &QTimer::timeout, this, &PDFDrawWidget::onWheelScrollTimeout);
 }
 
-void PDFDrawWidget::setWheelZoomsByDefault(bool enabled)
+void PDFDrawWidget::setWheelMode(PDFWheelMode mode)
 {
-    m_wheelZoomsByDefault = enabled;
+    m_wheelMode = mode;
 }
 
 void PDFDrawWidget::setSmoothWheelScrolling(bool enabled)
@@ -753,12 +753,30 @@ void PDFDrawWidget::wheelEvent(QWheelEvent* event)
     const bool shiftModifier = keyboardModifiers.testFlag(Qt::ShiftModifier);
     const bool controlModifier = keyboardModifiers.testFlag(Qt::ControlModifier);
 
-    // By default, Ctrl + wheel zooms and the plain wheel scrolls. When the wheel zooms
-    // by default (as in CAD applications), the meaning is swapped. Shift + wheel
-    // scrolls horizontally in both modes.
-    const bool zoomByWheel = m_wheelZoomsByDefault ? (!controlModifier && !shiftModifier) : controlModifier;
-
     PDFDrawWidgetProxy* proxy = m_widget->getDrawWidgetProxy();
+
+    // The plain wheel either zooms or scrolls, Ctrl + wheel performs the other action.
+    // In the block mode (single page or two pages layout) the whole pages are displayed,
+    // so the wheel zooms there in the mode ZoomInSinglePageLayout. Shift + wheel always
+    // scrolls horizontally.
+    bool wheelZooms = false;
+    switch (m_wheelMode)
+    {
+        case PDFWheelMode::Scroll:
+            wheelZooms = false;
+            break;
+
+        case PDFWheelMode::Zoom:
+            wheelZooms = true;
+            break;
+
+        case PDFWheelMode::ZoomInSinglePageLayout:
+            wheelZooms = proxy->isBlockMode();
+            break;
+    }
+
+    const bool zoomByWheel = wheelZooms ? (!controlModifier && !shiftModifier) : controlModifier;
+
     if (zoomByWheel)
     {
         // Zoom in/Zoom out

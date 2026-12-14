@@ -1163,18 +1163,14 @@ li.checked::marker { content: &quot;\2612&quot;; }
                </widget>
               </item>
               <item row="14" column="0">
-               <widget class="QLabel" name="wheelZoomsByDefaultLabel">
+               <widget class="QLabel" name="wheelModeLabel">
                 <property name="text">
-                 <string>Mouse wheel zooms (Ctrl + wheel scrolls)</string>
+                 <string>Mouse wheel action</string>
                 </property>
                </widget>
               </item>
               <item row="14" column="1">
-               <widget class="QCheckBox" name="wheelZoomsByDefaultCheckBox">
-                <property name="text">
-                 <string>Enable</string>
-                </property>
-               </widget>
+               <widget class="QComboBox" name="wheelModeComboBox"/>
               </item>
               <item row="11" column="0">
                <widget class="QLabel" name="horizontalMouseWheelScrollSpeedLabel">
