@@ -171,6 +171,10 @@ private:
     /// Scale currently in effect. It is not a part of the settings, because it
     /// belongs to the opened document and must not leak to another one.
     DimensionScale m_scale;
+
+    /// Depth of the last volume measurement in the selected length unit,
+    /// offered as the default value for the next one
+    pdf::PDFReal m_lastVolumeDepth = 1.0;
 };
 
 }   // namespace pdfplugin
